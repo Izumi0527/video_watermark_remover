@@ -178,13 +178,26 @@ def resolve_ffmpeg_output_codecs(output_path: str) -> dict[str, str]:
     return dict(_FFMPEG_OUTPUT_CODECS.get(suffix, _DEFAULT_FFMPEG_OUTPUT_CODECS))
 
 
-def resolve_ffmpeg_reencode_args(output_path: str) -> list[str]:
+def resolve_ffmpeg_reencode_args(
+    output_path: str,
+    compression_quality: int | None = None,
+) -> list[str]:
+    default_quality = AdvancedParamsSnapshot.defaults().compression_quality
+    try:
+        quality = default_quality if compression_quality is None else int(compression_quality)
+    except (TypeError, ValueError):
+        quality = default_quality
+    quality = max(1, min(100, quality))
+
     suffix = Path(str(output_path)).suffix.lower()
     if suffix == ".avi":
-        return ["-q:v", "5"]
+        qv = max(2, min(15, int(round(16 - quality * 0.14))))
+        return ["-q:v", str(qv)]
     if suffix == ".webm":
-        return ["-b:v", "0", "-crf", "30"]
-    return ["-preset", "medium", "-crf", "23"]
+        crf = max(18, min(42, int(round(44 - quality * 0.22))))
+        return ["-b:v", "0", "-crf", str(crf)]
+    crf = max(15, min(35, int(round(36 - quality * 0.20))))
+    return ["-preset", "medium", "-crf", str(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
 
 
 def should_preserve_audio(ai_params: Mapping[str, Any] | None = None) -> bool:

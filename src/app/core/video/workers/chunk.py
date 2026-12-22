@@ -72,6 +72,8 @@ def process_video_chunk(
     """处理视频块（在子进程中运行）。"""
     global _chunk_worker_ai_handler
     logger = logging.getLogger(__name__)
+    cap = None
+    out = None
 
     try:
         ai_handler = _chunk_worker_ai_handler
@@ -102,7 +104,6 @@ def process_video_chunk(
         )
 
         if out is None or not out.isOpened():
-            cap.release()
             return (
                 None,
                 False,
@@ -113,10 +114,12 @@ def process_video_chunk(
         cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
         total_frames_in_chunk = end_frame - start_frame
         processed_count = 0
+        cancelled = False
 
         for i in range(total_frames_in_chunk):
             if stop_event.is_set():
                 logger.info(f"Chunk {chunk_id} stopped by user request")
+                cancelled = True
                 break
 
             ret, frame = cap.read()
@@ -155,8 +158,11 @@ def process_video_chunk(
                         exc_info=True,
                     )
 
-        cap.release()
-        out.release()
+        if cancelled:
+            logger.info(
+                f"Chunk {chunk_id} cancelled: {processed_count}/{total_frames_in_chunk} frames"
+            )
+            return (output_path, False, "cancelled")
 
         logger.info(f"Chunk {chunk_id} completed: {processed_count}/{total_frames_in_chunk} frames")
         return (output_path, True, None)
@@ -165,3 +171,9 @@ def process_video_chunk(
         error_msg = f"Chunk {chunk_id} error: {str(e)}"
         logger.error(error_msg)
         return (None, False, error_msg)
+
+    finally:
+        if cap is not None:
+            cap.release()
+        if out is not None:
+            out.release()

@@ -106,7 +106,7 @@ def test_output_strategy_ignores_legacy_output_fields() -> None:
     )
 
     assert _normalize(output_path) == "C:/tmp/clip_processed.mp4"
-    assert image_write_options == ("jpeg_quality", 85)
+    assert image_write_options == ("jpeg_quality", 95)
 
 
 def test_should_preserve_audio_only_reads_current_field() -> None:

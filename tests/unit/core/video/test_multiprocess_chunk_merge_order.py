@@ -116,6 +116,9 @@ def test_process_video_multiprocess_sorts_chunk_paths_before_merge(
         def Event(self) -> _DummyEvent:
             return _DummyEvent()
 
+        def shutdown(self) -> None:
+            return None
+
     class _FakeFuture:
         def __init__(self, result_tuple) -> None:
             self._result = result_tuple
@@ -140,7 +143,14 @@ def test_process_video_multiprocess_sorts_chunk_paths_before_merge(
 
     merge_inputs: list[str] = []
 
-    monkeypatch.setattr(module, "QTimer", _DummyTimer)
+    monkeypatch.setattr(
+        module,
+        "_start_progress_poller",
+        lambda _interval, _poll_fn: (
+            types.SimpleNamespace(set=lambda: None),
+            types.SimpleNamespace(is_alive=lambda: False, join=lambda timeout=None: None),
+        ),
+    )
     monkeypatch.setattr(
         module,
         "cv2",

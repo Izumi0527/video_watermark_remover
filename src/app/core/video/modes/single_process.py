@@ -1,3 +1,4 @@
+import math
 import os
 import time
 
@@ -134,6 +135,9 @@ def process_video_singleprocess(processor) -> None:  # noqa: C901
             raise VideoReadError("无法打开视频文件", details=f"文件路径: {processor.input_path}")
 
         fps = cap.get(cv2.CAP_PROP_FPS)
+        if not fps or not math.isfinite(fps) or fps <= 0:
+            processor.logger.warning("Invalid video FPS (%r), falling back to 25.0", fps)
+            fps = 25.0
         frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -291,6 +295,7 @@ def process_video_singleprocess(processor) -> None:  # noqa: C901
                 original_video_path=processor.input_path,
                 processed_video_path=temp_video_path,
                 final_output_path=final_output_path,
+                compression_quality=processor.ai_params.get("compression_quality"),
             )
 
             if audio_success:

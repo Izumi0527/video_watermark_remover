@@ -74,6 +74,9 @@ class _FakeManager:
     def Event(self):
         return _FakeEvent()
 
+    def shutdown(self) -> None:
+        return None
+
 
 class _FakeVideoCapture:
     CAP_PROP_FRAME_COUNT = 7
@@ -196,6 +199,14 @@ def test_pipeline_resource_exhaustion_falls_back_to_singleprocess(
         def shutdown(self, wait=False):  # noqa: ARG002
             return None
 
+    monkeypatch.setattr(
+        pipeline_module,
+        "_start_progress_poller",
+        lambda _interval, _poll_fn: (
+            SimpleNamespace(set=lambda: None),
+            SimpleNamespace(is_alive=lambda: False, join=lambda timeout=None: None),
+        ),
+    )
     monkeypatch.setattr(pipeline_module.multiprocessing, "Manager", lambda: _FakeManager())
     monkeypatch.setattr(pipeline_module, "ProcessPoolExecutor", _FakePipelineExecutor)
     monkeypatch.setattr(pipeline_module.threading, "Thread", _FakeThread)

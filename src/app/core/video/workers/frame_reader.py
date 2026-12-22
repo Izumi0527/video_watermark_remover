@@ -132,6 +132,7 @@ def frame_reader_worker(
         stop_event: 停止事件
     """
     logger = logging.getLogger(__name__)
+    cap = None
 
     try:
         cap = cv2.VideoCapture(video_path)
@@ -174,5 +175,5 @@ def frame_reader_worker(
         _put_end_signal(frame_queue, logger)
 
     finally:
-        if cap:
+        if cap is not None:
             cap.release()

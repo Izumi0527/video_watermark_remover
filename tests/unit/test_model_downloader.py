@@ -18,6 +18,16 @@ import pytest
 from app.utils.model_downloader import DownloadProgressBar, ModelDownloader
 
 
+def _make_urlopen_response(payload: bytes):
+    """构造支持上下文管理与分块读取的 mock HTTP 响应。"""
+    resp = MagicMock()
+    resp.__enter__.return_value = resp
+    resp.__exit__.return_value = False
+    resp.headers = {"Content-Length": str(len(payload))}
+    resp.read.side_effect = [payload, b""] if payload else [b""]
+    return resp
+
+
 class TestDownloadProgressBar:
     """测试下载进度条类"""
 
@@ -122,29 +132,26 @@ class TestModelDownloader:
         assert models["yolo11s"]["downloaded"] is True
         assert models["yolo11x-watermark"]["downloaded"] is False
 
-    @patch("urllib.request.urlretrieve")
-    def test_download_model_success(self, mock_urlretrieve, downloader):
-        """测试成功下载模型"""
+    @patch("urllib.request.urlopen")
+    def test_download_model_success(self, mock_urlopen, downloader):
+        """测试成功下载模型并触发进度回调"""
+        mock_urlopen.return_value = _make_urlopen_response(b"fake model content")
+        progress_events: list[tuple[int, int]] = []
 
-        # Mock下载函数
-        def mock_download(url, path, reporthook=None):
-            # 创建假的模型文件
-            Path(path).write_bytes(b"fake model content")
-            if reporthook:
-                reporthook(1, 100, 100)  # 模拟进度回调
-
-        mock_urlretrieve.side_effect = mock_download
-
-        # 执行下载
-        result = downloader.download_model("yolo11s")
+        result = downloader.download_model(
+            "yolo11s",
+            progress_callback=lambda downloaded, total: progress_events.append((downloaded, total)),
+        )
 
         assert result is not None
         assert result.exists()
         assert result.name == "yolo11s.pt"
         assert result.read_bytes() == b"fake model content"
+        assert progress_events == [(len(b"fake model content"), len(b"fake model content"))]
+        assert not (downloader.model_dir / "yolo11s.pt.part").exists()
 
-    @patch("urllib.request.urlretrieve")
-    def test_download_model_verifies_sha256_after_download(self, mock_urlretrieve, temp_model_dir):
+    @patch("urllib.request.urlopen")
+    def test_download_model_verifies_sha256_after_download(self, mock_urlopen, temp_model_dir):
         """
         测试：下载完成后会进行 SHA256 校验
 
@@ -152,11 +159,7 @@ class TestModelDownloader:
         - 使用 `yolo11x-watermark-corzent` 作为带 sha256 的示例模型。
         - 写入假内容必然导致校验失败，期望返回 None 且清理文件。
         """
-
-        def mock_download(url, path, reporthook=None):
-            Path(path).write_bytes(b"fake model content")
-
-        mock_urlretrieve.side_effect = mock_download
+        mock_urlopen.return_value = _make_urlopen_response(b"fake model content")
 
         downloader = ModelDownloader(str(temp_model_dir), max_retries=0)
         result = downloader.download_model("yolo11x-watermark-corzent")
@@ -181,46 +184,36 @@ class TestModelDownloader:
         assert result == model_path
         assert result.read_bytes() == b"existing model"
 
-    @patch("urllib.request.urlretrieve")
-    def test_download_model_force_redownload(self, mock_urlretrieve, downloader):
+    @patch("urllib.request.urlopen")
+    def test_download_model_force_redownload(self, mock_urlopen, downloader):
         """测试强制重新下载"""
-        # 创建已存在的模型文件
         model_path = downloader.model_dir / "yolo11s.pt"
         model_path.write_bytes(b"old model")
 
-        # Mock下载函数
-        def mock_download(url, path, reporthook=None):
-            Path(path).write_bytes(b"new model")
+        mock_urlopen.return_value = _make_urlopen_response(b"new model")
 
-        mock_urlretrieve.side_effect = mock_download
-
-        # 强制重新下载
         result = downloader.download_model("yolo11s", force=True)
 
         assert result is not None
         assert result.read_bytes() == b"new model"
 
-    @patch("urllib.request.urlretrieve")
-    def test_download_model_network_error(self, mock_urlretrieve, downloader):
+    @patch("urllib.request.urlopen")
+    def test_download_model_network_error(self, mock_urlopen, downloader):
         """测试网络错误"""
-        mock_urlretrieve.side_effect = Exception("Network error")
+        mock_urlopen.side_effect = Exception("Network error")
 
         result = downloader.download_model("yolo11s")
         assert result is None
 
-    @patch("urllib.request.urlretrieve")
-    def test_download_model_empty_file(self, mock_urlretrieve, downloader):
+    @patch("urllib.request.urlopen")
+    def test_download_model_empty_file(self, mock_urlopen, downloader):
         """测试下载空文件"""
-
-        def mock_download(url, path, reporthook=None):
-            Path(path).write_bytes(b"")  # 空文件
-
-        mock_urlretrieve.side_effect = mock_download
+        mock_urlopen.side_effect = lambda *_args, **_kwargs: _make_urlopen_response(b"")
 
         result = downloader.download_model("yolo11s")
         assert result is None
-        # 空文件应被删除
         assert not (downloader.model_dir / "yolo11s.pt").exists()
+        assert not (downloader.model_dir / "yolo11s.pt.part").exists()
 
     def test_verify_model_no_sha256(self, downloader):
         """测试验证模型（无SHA256）"""
@@ -356,14 +349,10 @@ class TestModelDownloaderCLI:
         assert "yolo11s" in models
         assert "yolo11x-watermark" in models
 
-    @patch("urllib.request.urlretrieve")
-    def test_cli_download(self, mock_urlretrieve, temp_model_dir):
+    @patch("urllib.request.urlopen")
+    def test_cli_download(self, mock_urlopen, temp_model_dir):
         """测试CLI下载功能"""
-
-        def mock_download(url, path, reporthook=None):
-            Path(path).write_bytes(b"downloaded model")
-
-        mock_urlretrieve.side_effect = mock_download
+        mock_urlopen.return_value = _make_urlopen_response(b"downloaded model")
 
         downloader = ModelDownloader(str(temp_model_dir))
         result = downloader.download_model("yolo11s")

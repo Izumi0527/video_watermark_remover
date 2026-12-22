@@ -98,6 +98,7 @@ class ProcessingMetrics:
         # 帧指标
         self._current_frame: Optional[FrameMetrics] = None
         self._frame_history: List[FrameMetrics] = []
+        self._failed_frames: int = 0
 
         # 内存快照
         self._memory_snapshots: List[MemorySnapshot] = []
@@ -124,6 +125,7 @@ class ProcessingMetrics:
             self._memory_snapshots.clear()
             self._recent_timestamps.clear()
             self._current_frame = None
+            self._failed_frames = 0
 
             logger.info(f"性能监控会话开始，预计处理 {total_frames} 帧")
 
@@ -182,12 +184,18 @@ class ProcessingMetrics:
         Args:
             success: 帧是否处理成功
         """
+        callbacks_to_notify: List[Callable[[ProcessingStats], None]] = []
+        stats_snapshot: Optional[ProcessingStats] = None
+
         with self._lock:
             if not self._current_frame:
                 return
 
             end_time = time.time()
             self._current_frame.total_time_ms = (end_time - self._current_frame.timestamp) * 1000
+
+            if not success:
+                self._failed_frames += 1
 
             # 添加到历史
             self._frame_history.append(self._current_frame)
@@ -203,14 +211,17 @@ class ProcessingMetrics:
 
             self._current_frame = None
 
-            # 通知回调
             if self._progress_callbacks:
-                stats = self._calculate_stats()
-                for callback in self._progress_callbacks:
-                    try:
-                        callback(stats)
-                    except Exception as e:
-                        logger.warning(f"性能指标回调失败: {e}")
+                stats_snapshot = self._calculate_stats()
+                callbacks_to_notify = list(self._progress_callbacks)
+
+        # 在锁外调用外部回调，避免回调内重入查询指标时死锁
+        if stats_snapshot is not None:
+            for callback in callbacks_to_notify:
+                try:
+                    callback(stats_snapshot)
+                except Exception as e:
+                    logger.warning(f"性能指标回调失败: {e}")
 
     def record_memory_snapshot(self) -> MemorySnapshot:
         """
@@ -336,6 +347,7 @@ class ProcessingMetrics:
         stats = ProcessingStats(
             total_frames=self._total_frames,
             processed_frames=len(self._frame_history),
+            failed_frames=self._failed_frames,
         )
 
         if self._frame_history:
@@ -411,6 +423,7 @@ class ProcessingMetrics:
 
 # 全局单例
 _global_metrics: Optional[ProcessingMetrics] = None
+_global_metrics_lock = threading.Lock()
 
 
 def get_processing_metrics() -> ProcessingMetrics:
@@ -422,7 +435,9 @@ def get_processing_metrics() -> ProcessingMetrics:
     """
     global _global_metrics
     if _global_metrics is None:
-        _global_metrics = ProcessingMetrics()
+        with _global_metrics_lock:
+            if _global_metrics is None:
+                _global_metrics = ProcessingMetrics()
     return _global_metrics
 
 

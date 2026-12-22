@@ -18,6 +18,7 @@ import logging
 import os
 import shutil
 import subprocess
+from pathlib import Path
 from typing import List, Optional
 
 
@@ -95,7 +96,12 @@ class FFmpegDetector:
                 return None
 
             result = subprocess.run(
-                [ffmpeg_cmd, "-version"], capture_output=True, text=True, timeout=5
+                [ffmpeg_cmd, "-version"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
             )
             if result.returncode == 0:
                 return "ffmpeg"  # 系统PATH中可用
@@ -145,7 +151,14 @@ class FFmpegDetector:
             if not os.path.exists(path):
                 return False
 
-            result = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=5)
+            result = subprocess.run(
+                [path, "-version"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+            )
             return result.returncode == 0
 
         except Exception:
@@ -179,11 +192,15 @@ class FFmpegDetector:
         if not self.ffmpeg_path:
             return None
 
-        # 尝试推导ffprobe路径
-        if "ffmpeg" in self.ffmpeg_path:
-            ffprobe_path = self.ffmpeg_path.replace("ffmpeg", "ffprobe")
-            if self._test_executable(ffprobe_path, "ffprobe"):
-                return ffprobe_path
+        # 仅替换可执行文件名中的 ffmpeg，避免误替换父目录名（如 C:\ffmpeg\bin\ffmpeg.exe）
+        ffmpeg_p = Path(self.ffmpeg_path)
+        if "ffmpeg" in ffmpeg_p.name.lower():
+            new_name = ffmpeg_p.name.replace("ffmpeg", "ffprobe").replace("FFMPEG", "ffprobe")
+            ffprobe_candidate = (
+                str(ffmpeg_p.with_name(new_name)) if ffmpeg_p.parent != Path(".") else new_name
+            )
+            if self._test_executable(ffprobe_candidate, "ffprobe"):
+                return ffprobe_candidate
 
         # 如果推导失败，尝试系统PATH
         try:
@@ -193,7 +210,12 @@ class FFmpegDetector:
                 return None
 
             result = subprocess.run(
-                [ffprobe_cmd, "-version"], capture_output=True, text=True, timeout=5
+                [ffprobe_cmd, "-version"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
             )
             if result.returncode == 0:
                 return "ffprobe"
@@ -205,7 +227,14 @@ class FFmpegDetector:
     def _test_executable(self, path: str, exe_name: str) -> bool:
         """测试可执行文件是否可用"""
         try:
-            result = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=5)
+            result = subprocess.run(
+                [path, "-version"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+            )
             return result.returncode == 0
         except Exception:
             return False
@@ -222,7 +251,12 @@ class FFmpegDetector:
 
         try:
             result = subprocess.run(
-                [self.ffmpeg_path, "-version"], capture_output=True, text=True, timeout=5
+                [self.ffmpeg_path, "-version"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
             )
 
             if result.returncode == 0:

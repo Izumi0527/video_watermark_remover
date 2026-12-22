@@ -18,6 +18,7 @@ import logging
 import os
 import subprocess
 import tempfile
+import uuid
 from typing import Any, Dict, List, Optional
 
 from .ffmpeg_detector import FFmpegDetector
@@ -83,7 +84,14 @@ class AudioExtractor:
 
             # 执行提取
             self.logger.info(f"Extracting audio from {video_path}")
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+            )
 
             if result.returncode == 0 and os.path.exists(output_path):
                 self.logger.info(f"Audio extracted successfully: {output_path}")
@@ -113,7 +121,7 @@ class AudioExtractor:
 
         # 根据编解码器确定文件扩展名
         extension = self._get_audio_extension(codec)
-        filename = f"temp_audio_{id(self)}.{extension}"
+        filename = f"temp_audio_{uuid.uuid4().hex}.{extension}"
 
         return os.path.join(temp_dir, filename)
 
@@ -210,14 +218,43 @@ class AudioExtractor:
             self.logger.error("FFmpeg not available for audio segment extraction")
             return None
 
-        # 添加时间参数
-        time_params = {
-            **params,
-            "start_time": start_time,
-            "duration": duration,
-        }
+        ffmpeg_path = self.detector.get_ffmpeg_path()
+        if not ffmpeg_path:
+            self.logger.error("FFmpeg path is None")
+            return None
 
-        return self.extract_audio(video_path, output_path, **time_params)
+        try:
+            if output_path is None:
+                output_path = self._generate_temp_audio_path(params.get("audio_codec", "aac"))
+                self.temp_files.append(output_path)
+
+            time_params = {
+                **params,
+                "start_time": start_time,
+                "duration": duration,
+            }
+            cmd = self._build_segment_command(ffmpeg_path, video_path, output_path, time_params)
+
+            self.logger.info(f"Extracting audio segment from {video_path}")
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+            )
+            if result.returncode == 0 and os.path.exists(output_path):
+                self.logger.info(f"Audio segment extracted successfully: {output_path}")
+                return output_path
+            self.logger.error(f"Audio segment extraction failed: {result.stderr}")
+            return None
+        except subprocess.TimeoutExpired:
+            self.logger.error("Audio segment extraction timeout")
+            return None
+        except Exception as e:
+            self.logger.error(f"Error extracting audio segment: {e}")
+            return None
 
     def _build_segment_command(
         self, ffmpeg_path: str, video_path: str, output_path: str, params: Dict[str, Any]

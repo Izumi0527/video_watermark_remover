@@ -228,7 +228,7 @@ class ModelDownloader:
             self.logger.error(f"  Last error: {last_error}")
         return None
 
-    def _download_with_timeout(
+    def _download_with_timeout(  # noqa: C901
         self,
         url: str,
         target_path: Path,
@@ -236,42 +236,59 @@ class ModelDownloader:
         progress_callback: Optional[Callable] = None,
     ) -> bool:
         """
-        带超时控制的单次下载
-
-        Args:
-            url: 下载URL
-            target_path: 目标路径
-            expected_size_mb: 预期文件大小MB
-            progress_callback: 进度回调
-
-        Returns:
-            是否下载成功
+        带超时控制的单次流式下载，先写入 .part 临时文件再原子替换目标文件。
         """
-        # 设置全局超时
-        old_timeout = socket.getdefaulttimeout()
-        socket.setdefaulttimeout(self.timeout)
+        import os
+
+        temp_path = target_path.with_name(f"{target_path.name}.part")
+        chunk_size = 256 * 1024
+        expected_bytes = max(0, int(expected_size_mb) * 1024 * 1024)
+        downloaded = 0
 
         try:
-            # 创建进度条
-            progress_bar = DownloadProgressBar(expected_size_mb * 1024 * 1024)
+            if temp_path.exists():
+                temp_path.unlink()
 
-            # 下载文件
-            urllib.request.urlretrieve(
-                url, target_path, reporthook=progress_bar.update
-            )  # nosec B310
+            with urllib.request.urlopen(url, timeout=self.timeout) as response:  # nosec B310
+                content_length = response.headers.get("Content-Length")
+                total_bytes = (
+                    int(content_length)
+                    if content_length and content_length.isdigit()
+                    else expected_bytes
+                )
+                progress_bar = DownloadProgressBar(total_bytes)
+                block_num = 0
+
+                with open(temp_path, "wb") as f:
+                    while True:
+                        chunk = response.read(chunk_size)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        downloaded += len(chunk)
+                        block_num += 1
+                        progress_bar.update(block_num, chunk_size, total_bytes)
+                        if progress_callback is not None:
+                            try:
+                                progress_callback(downloaded, total_bytes)
+                            except Exception as cb_exc:  # noqa: BLE001
+                                self.logger.debug("下载进度回调失败: %s", cb_exc)
 
             print()  # 换行
-            self.logger.info(f"✅ Downloaded successfully: {target_path}")
-
-            # 验证下载的文件
-            if not target_path.exists() or target_path.stat().st_size == 0:
+            if not temp_path.exists() or temp_path.stat().st_size == 0:
                 raise OSError("Downloaded file is empty or missing")
 
+            os.replace(temp_path, target_path)
+            self.logger.info(f"✅ Downloaded successfully: {target_path}")
             return True
 
-        finally:
-            # 恢复原超时设置
-            socket.setdefaulttimeout(old_timeout)
+        except Exception:
+            if temp_path.exists():
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
+            raise
 
     def _verify_model(self, model_path: Path, expected_sha256: Optional[str]) -> bool:
         """
@@ -294,7 +311,7 @@ class ModelDownloader:
         # 计算SHA256
         sha256_hash = hashlib.sha256()
         with open(model_path, "rb") as f:
-            for byte_block in iter(lambda: f.read(4096), b""):
+            for byte_block in iter(lambda: f.read(1024 * 1024), b""):
                 sha256_hash.update(byte_block)
 
         calculated = sha256_hash.hexdigest()

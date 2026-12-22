@@ -21,7 +21,7 @@ def _preload_torch_before_pyqt6(logger: logging.Logger) -> None:
         logger.info("✅ 已在导入 PyQt6 前预加载 torch（用于规避 WinError 1114）")
     except Exception as e:
         logger.warning(f"⚠️ torch 预加载失败：{e}")
-        logger.warning("   - 若后续 AI 功能不可用，请尝试重新执行：.\\scripts\\vwr.ps1 setup -Dev")
+        logger.warning("   - 若后续 AI 功能不可用，请尝试重新执行：.\\scripts\\manage.ps1 setup -Dev")
         logger.warning("   - 若仍报 WinError 1114，可尝试先导入 torch 再导入 PyQt6（本程序已做预加载）")
 
 
@@ -56,5 +56,5 @@ def main() -> None:
         logger.error("请运行: pip install -r requirements.txt")
         sys.exit(1)
     except Exception as e:
-        logger.error(f"❌ 应用程序启动失败: {e}")
+        logger.error(f"❌ 应用程序启动失败: {e}", exc_info=True)
         sys.exit(1)

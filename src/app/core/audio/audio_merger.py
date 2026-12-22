@@ -79,7 +79,14 @@ class AudioMerger:
 
             # 执行合并
             self.logger.info(f"Merging audio and video: {output_path}")
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=600,
+            )
 
             if result.returncode == 0 and os.path.exists(output_path):
                 self.logger.info(f"Audio-video merge successful: {output_path}")
@@ -128,15 +135,23 @@ class AudioMerger:
         ]
 
         # 添加视频编码参数
-        if merge_params.get("video_codec"):
-            cmd.extend(["-c:v", merge_params["video_codec"]])
+        video_codec = merge_params.get("video_codec")
+        if video_codec:
+            cmd.extend(["-c:v", video_codec])
+            video_encode_args = merge_params.get("video_encode_args")
+            if video_codec != "copy" and video_encode_args:
+                cmd.extend(str(arg) for arg in video_encode_args)
 
         # 添加音频编码参数
-        if merge_params.get("audio_codec"):
-            cmd.extend(["-c:a", merge_params["audio_codec"]])
+        audio_codec = merge_params.get("audio_codec")
+        if audio_codec:
+            cmd.extend(["-c:a", audio_codec])
 
-        if merge_params.get("audio_bitrate"):
-            cmd.extend(["-b:a", merge_params["audio_bitrate"]])
+        audio_bitrate = merge_params.get("audio_bitrate")
+        if not audio_bitrate and audio_codec == "aac":
+            audio_bitrate = "192k"
+        if audio_bitrate:
+            cmd.extend(["-b:a", audio_bitrate])
 
         # 添加流映射
         cmd.extend(
@@ -215,7 +230,14 @@ class AudioMerger:
 
             # 执行合并
             self.logger.info(f"Merging video with {len(audio_paths)} audio tracks")
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=600,
+            )
 
             if result.returncode == 0 and os.path.exists(output_path):
                 self.logger.info(f"Multi-audio merge successful: {output_path}")

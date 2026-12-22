@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import queue
 from multiprocessing import queues, synchronize
 from typing import Any, Optional
 
@@ -114,7 +115,7 @@ def _get_or_init_worker_ai_handler(
     return ai_handler
 
 
-def frame_processor_worker(
+def frame_processor_worker(  # noqa: C901
     frame_queue: queues.Queue,
     result_queue: queues.Queue,
     ai_params: dict,
@@ -149,11 +150,20 @@ def frame_processor_worker(
                 processed_frame, _ = ai_handler.process_frame(
                     frame, _build_processing_params(ai_params)
                 )
-                result_queue.put((frame_index, processed_frame), timeout=10)
+                while not stop_event.is_set():
+                    try:
+                        result_queue.put((frame_index, processed_frame), timeout=0.5)
+                        break
+                    except queue.Full:
+                        continue
+                else:
+                    break
 
                 processed_count += 1
                 _report_progress_non_blocking(progress_queue, worker_id, processed_count, logger)
 
+            except queue.Empty:
+                continue
             except Exception as e:
                 if is_resource_exhaustion_error(e):
                     stop_event.set()

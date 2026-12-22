@@ -117,7 +117,12 @@ class FFmpegAudioProcessor:
         return self.audio_merger.merge_audio_video(video_path, audio_path, output_path, **params)
 
     def process_video_with_audio_preservation(
-        self, original_video_path: str, processed_video_path: str, final_output_path: str
+        self,
+        original_video_path: str,
+        processed_video_path: str,
+        final_output_path: str,
+        *,
+        compression_quality: Optional[int] = None,
     ) -> bool:
         """
         处理视频并保持原始音频 - 主要工作流程
@@ -131,6 +136,7 @@ class FFmpegAudioProcessor:
             original_video_path: 原始视频文件路径
             processed_video_path: 处理后的视频文件路径（无音频）
             final_output_path: 最终输出文件路径
+            compression_quality: 输出压缩质量 (1-100)，None 使用默认值
 
         Returns:
             是否成功
@@ -140,6 +146,7 @@ class FFmpegAudioProcessor:
                 processed_video_path,
                 final_output_path,
                 "FFmpeg not available, skipping audio preservation",
+                compression_quality=compression_quality,
             )
 
         try:
@@ -149,23 +156,33 @@ class FFmpegAudioProcessor:
                     processed_video_path,
                     final_output_path,
                     "Original video has no audio, copying processed video directly",
+                    compression_quality=compression_quality,
                 )
 
             # 步骤1：提取音频
             audio_path = self._extract_original_audio(original_video_path)
             if not audio_path:
                 return self._fallback_copy(
-                    processed_video_path, final_output_path, "Failed to extract audio"
+                    processed_video_path,
+                    final_output_path,
+                    "Failed to extract audio",
+                    compression_quality=compression_quality,
                 )
 
             # 步骤2：合并音频和处理后的视频
             success = self._merge_audio_to_processed_video(
-                processed_video_path, audio_path, final_output_path
+                processed_video_path,
+                audio_path,
+                final_output_path,
+                compression_quality=compression_quality,
             )
 
             if not success:
                 return self._fallback_copy(
-                    processed_video_path, final_output_path, "Failed to merge audio and video"
+                    processed_video_path,
+                    final_output_path,
+                    "Failed to merge audio and video",
+                    compression_quality=compression_quality,
                 )
 
             self.logger.info("Audio preservation completed successfully")
@@ -174,7 +191,10 @@ class FFmpegAudioProcessor:
         except Exception as e:
             self.logger.error(f"Error in audio preservation workflow: {e}")
             return self._fallback_copy(
-                processed_video_path, final_output_path, f"Error in workflow: {e}"
+                processed_video_path,
+                final_output_path,
+                f"Error in workflow: {e}",
+                compression_quality=compression_quality,
             )
 
     def _check_original_audio(self, original_video_path: str) -> bool:
@@ -188,14 +208,24 @@ class FFmpegAudioProcessor:
         return self.audio_extractor.extract_audio(original_video_path)
 
     def _merge_audio_to_processed_video(
-        self, processed_video_path: str, audio_path: str, final_output_path: str
+        self,
+        processed_video_path: str,
+        audio_path: str,
+        final_output_path: str,
+        *,
+        compression_quality: Optional[int] = None,
     ) -> bool:
-        """将音频合并到处理后的视频，并按输出容器选择编码策略。"""
+        """将音频合并到处理后的视频，并按输出容器与质量设置选择编码策略。"""
         codec_config = resolve_ffmpeg_output_codecs(final_output_path)
+        reencode_args = resolve_ffmpeg_reencode_args(
+            final_output_path,
+            compression_quality=compression_quality,
+        )
         self.logger.info(
-            "Step 2: Merging audio with processed video and re-encoding to %s/%s",
+            "Step 2: Merging audio with processed video and re-encoding to %s/%s (%s)",
             codec_config["video_codec"],
             codec_config["audio_codec"],
+            " ".join(reencode_args),
         )
         return self.audio_merger.merge_audio_video(
             processed_video_path,
@@ -203,9 +233,17 @@ class FFmpegAudioProcessor:
             final_output_path,
             video_codec=codec_config["video_codec"],
             audio_codec=codec_config["audio_codec"],
+            video_encode_args=reencode_args,
         )
 
-    def _fallback_copy(self, source_path: str, dest_path: str, reason: str) -> bool:  # noqa: C901
+    def _fallback_copy(  # noqa: C901
+        self,
+        source_path: str,
+        dest_path: str,
+        reason: str,
+        *,
+        compression_quality: Optional[int] = None,
+    ) -> bool:
         """回退方案：重新编码视频为 H.264（即使没有音频也要重新编码以确保兼容性）"""
         self.logger.info(f"{reason} - Re-encoding video to H.264 for compatibility")
 
@@ -228,7 +266,10 @@ class FFmpegAudioProcessor:
                 return True
 
             codec_config = resolve_ffmpeg_output_codecs(dest_path)
-            reencode_args = resolve_ffmpeg_reencode_args(dest_path)
+            reencode_args = resolve_ffmpeg_reencode_args(
+                dest_path,
+                compression_quality=compression_quality,
+            )
             cmd = [
                 ffmpeg_path,
                 "-i",

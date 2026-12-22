@@ -57,7 +57,14 @@ class VideoInfoExtractor:
             cmd = self._build_ffprobe_command(ffprobe_path, video_path)
 
             # 执行命令
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
 
             if result.returncode == 0:
                 return self._parse_ffprobe_output(result.stdout)
@@ -148,6 +155,24 @@ class VideoInfoExtractor:
             elif codec_type == "audio":
                 self._parse_audio_stream(stream, video_info)
 
+    @staticmethod
+    def _safe_int(value: Any, default: int = 0) -> int:
+        try:
+            if value is None or value == "N/A":
+                return default
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _safe_float(value: Any, default: float = 0.0) -> float:
+        try:
+            if value is None or value == "N/A":
+                return default
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+
     def _parse_video_stream(self, stream: Dict[str, Any], video_info: Dict[str, Any]) -> None:
         """
         解析视频流信息
@@ -158,8 +183,8 @@ class VideoInfoExtractor:
         """
         video_info["has_video"] = True
         video_info["video_codec"] = stream.get("codec_name")
-        video_info["video_width"] = int(stream.get("width", 0))
-        video_info["video_height"] = int(stream.get("height", 0))
+        video_info["video_width"] = self._safe_int(stream.get("width"), 0)
+        video_info["video_height"] = self._safe_int(stream.get("height"), 0)
 
         # 解析帧率
         fps_str = stream.get("r_frame_rate", "0/1")
@@ -181,8 +206,8 @@ class VideoInfoExtractor:
         """
         video_info["has_audio"] = True
         video_info["audio_codec"] = stream.get("codec_name")
-        video_info["audio_channels"] = int(stream.get("channels", 0))
-        video_info["audio_sample_rate"] = int(stream.get("sample_rate", 0))
+        video_info["audio_channels"] = self._safe_int(stream.get("channels"), 0)
+        video_info["audio_sample_rate"] = self._safe_int(stream.get("sample_rate"), 0)
 
     def _parse_format(self, format_info: Dict[str, Any], video_info: Dict[str, Any]) -> None:
         """
@@ -192,9 +217,9 @@ class VideoInfoExtractor:
             format_info: 格式信息
             video_info: 视频信息字典
         """
-        video_info["duration"] = float(format_info.get("duration", 0))
-        video_info["bit_rate"] = int(format_info.get("bit_rate", 0))
-        video_info["file_size"] = int(format_info.get("size", 0))
+        video_info["duration"] = self._safe_float(format_info.get("duration"), 0.0)
+        video_info["bit_rate"] = self._safe_int(format_info.get("bit_rate"), 0)
+        video_info["file_size"] = self._safe_int(format_info.get("size"), 0)
 
     def has_audio_stream(self, video_path: str) -> bool:
         """

@@ -5,14 +5,14 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from multiprocessing import queues as mp_queues
 from multiprocessing import synchronize
 from pathlib import Path
-from typing import Any, List, Optional, Tuple, cast
+from typing import Any, Callable, List, Optional, Tuple, cast
 
 import cv2
-from PyQt6.QtCore import QTimer
 
 from ..output_strategy import should_preserve_audio
 from ..utils.path import build_temp_path
@@ -123,6 +123,22 @@ def _check_progress_queue(
         processor.logger.warning(f"Progress polling error: {e}")
 
 
+def _start_progress_poller(
+    interval_seconds: float,
+    poll_fn: Callable[[], None],
+) -> tuple[threading.Event, threading.Thread]:
+    """启动轻量守护线程轮询进度队列，避免在无事件循环的 QThread 中使用 QTimer。"""
+    stop_event = threading.Event()
+
+    def _runner() -> None:
+        while not stop_event.wait(interval_seconds):
+            poll_fn()
+
+    thread = threading.Thread(target=_runner, daemon=True)
+    thread.start()
+    return stop_event, thread
+
+
 def _merge_video_chunks(processor, chunk_paths: List[str], output_path: str) -> None:
     concat_list_path = None
 
@@ -132,7 +148,7 @@ def _merge_video_chunks(processor, chunk_paths: List[str], output_path: str) -> 
         ) as f:
             concat_list_path = f.name
             for chunk_path in chunk_paths:
-                abs_path = os.path.abspath(chunk_path).replace("\\", "/")
+                abs_path = os.path.abspath(chunk_path).replace("\\", "/").replace("'", "'\\''")
                 f.write(f"file '{abs_path}'\n")
 
         processor.logger.info(f"Created concat list: {concat_list_path}")
@@ -152,7 +168,14 @@ def _merge_video_chunks(processor, chunk_paths: List[str], output_path: str) -> 
         ]
 
         processor.logger.info(f"Running FFmpeg merge: {' '.join(ffmpeg_cmd)}")
-        result = subprocess.run(ffmpeg_cmd, capture_output=True, text=True, timeout=300)
+        result = subprocess.run(
+            ffmpeg_cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+        )
 
         if result.returncode != 0:
             raise Exception(f"FFmpeg merge failed: {result.stderr}")
@@ -173,6 +196,9 @@ def process_video_multiprocess(processor) -> None:  # noqa: C901
     使用分块批处理策略,将视频分割成多个块并行处理
     """
     temp_files: List[str] = []
+    manager: Any = None
+    poller_stop: Optional[threading.Event] = None
+    poller_thread: Optional[threading.Thread] = None
     progress_queue: Optional[mp_queues.Queue[Any]] = None
     temp_merged_path: Optional[str] = None
     cancel_requested = False
@@ -211,11 +237,10 @@ def process_video_multiprocess(processor) -> None:  # noqa: C901
         progress_queue = cast(mp_queues.Queue[Any], manager.Queue())
         processor._stop_event = cast(synchronize.Event, manager.Event())
 
-        processor._progress_timer = QTimer()
-        processor._progress_timer.timeout.connect(
-            lambda: _check_progress_queue(processor, progress_queue, total_frames)
+        poller_stop, poller_thread = _start_progress_poller(
+            0.1,
+            lambda: _check_progress_queue(processor, progress_queue, total_frames),
         )
-        processor._progress_timer.start(100)
 
         config_dict = None
         if processor.config:
@@ -250,6 +275,11 @@ def process_video_multiprocess(processor) -> None:  # noqa: C901
                 futures.append(future)
 
             for future in as_completed(futures):
+                if _is_cancel_requested(processor):
+                    for pending_future in futures:
+                        if not pending_future.done():
+                            pending_future.cancel()
+                    break
                 result = future.result()
                 results.append(result)
                 processor.logger.info(f"Chunk completed: {result[0]}, success={result[1]}")
@@ -293,6 +323,7 @@ def process_video_multiprocess(processor) -> None:  # noqa: C901
                     original_video_path=processor.input_path,
                     processed_video_path=temp_merged_path,
                     final_output_path=processor.output_path,
+                    compression_quality=processor.ai_params.get("compression_quality"),
                 )
 
                 if audio_success:
@@ -328,6 +359,11 @@ def process_video_multiprocess(processor) -> None:  # noqa: C901
             fallback_error = e
 
     finally:
+        if poller_stop is not None:
+            poller_stop.set()
+        if poller_thread is not None and poller_thread.is_alive():
+            poller_thread.join(timeout=1.0)
+
         if processor._progress_timer:
             processor._progress_timer.stop()
             processor._progress_timer = None
@@ -335,6 +371,12 @@ def process_video_multiprocess(processor) -> None:  # noqa: C901
         if processor._stop_event:
             processor._stop_event.set()
             processor._stop_event = None
+
+        if manager is not None:
+            try:
+                manager.shutdown()
+            except Exception as e:  # noqa: BLE001
+                processor.logger.debug("关闭 multiprocessing.Manager 失败: %s", e)
 
         for temp_file in temp_files:
             if os.path.exists(temp_file):

@@ -8,10 +8,9 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from multiprocessing import queues as mp_queues
 from multiprocessing import synchronize
-from typing import Any, Optional, cast
+from typing import Any, Callable, Optional, cast
 
 import cv2
-from PyQt6.QtCore import QTimer
 
 from ..output_strategy import should_preserve_audio
 from ..runtime_guard import is_resource_exhaustion_error
@@ -158,11 +157,30 @@ def _wait_processor_futures(processor, processor_futures: list[Any]) -> None:
         pending = next_pending
 
 
+def _start_progress_poller(
+    interval_seconds: float,
+    poll_fn: Callable[[], None],
+) -> tuple[threading.Event, threading.Thread]:
+    """启动轻量守护线程轮询流水线进度，避免在无事件循环的 QThread 中使用 QTimer。"""
+    stop_event = threading.Event()
+
+    def _runner() -> None:
+        while not stop_event.wait(interval_seconds):
+            poll_fn()
+
+    thread = threading.Thread(target=_runner, daemon=True)
+    thread.start()
+    return stop_event, thread
+
+
 def process_video_pipeline(processor) -> None:  # noqa: C901
     """
     流水线视频处理
     使用流水线: 读取线程 → 处理进程池 → 写入线程
     """
+    manager: Any = None
+    poller_stop: Optional[threading.Event] = None
+    poller_thread: Optional[threading.Thread] = None
     frame_queue: Optional[mp_queues.Queue[Any]] = None
     result_queue: Optional[mp_queues.Queue[Any]] = None
     progress_queue: Optional[mp_queues.Queue[Any]] = None
@@ -315,11 +333,10 @@ def process_video_pipeline(processor) -> None:  # noqa: C901
         processor._writer_thread.start()
         processor.logger.info("Frame writer thread started")
 
-        processor._progress_timer = QTimer()
-        processor._progress_timer.timeout.connect(
-            lambda: _check_pipeline_progress(processor, progress_queue, total_frames)
+        poller_stop, poller_thread = _start_progress_poller(
+            0.1,
+            lambda: _check_pipeline_progress(processor, progress_queue, total_frames),
         )
-        processor._progress_timer.start(100)
 
         processor.status.emit("⏳ 流水线处理中...")
         processor._reader_thread.join()
@@ -327,6 +344,12 @@ def process_video_pipeline(processor) -> None:  # noqa: C901
 
         _wait_processor_futures(processor, processor_futures)
         processor.logger.info("All processor workers completed")
+
+        if result_queue is not None and not _is_cancel_requested(processor):
+            try:
+                result_queue.put(None, timeout=1.0)
+            except Exception as e:  # noqa: BLE001
+                processor.logger.debug("发送 writer 结束哨兵失败: %s", e)
 
         processor._writer_thread.join()
         processor.logger.info("Frame writer completed")
@@ -371,6 +394,7 @@ def process_video_pipeline(processor) -> None:  # noqa: C901
                     original_video_path=audio_source,
                     processed_video_path=temp_output_path,
                     final_output_path=processor.output_path,
+                    compression_quality=processor.ai_params.get("compression_quality"),
                 )
 
                 if audio_temp_path and os.path.exists(audio_temp_path):
@@ -411,6 +435,11 @@ def process_video_pipeline(processor) -> None:  # noqa: C901
             fallback_error = e
 
     finally:
+        if poller_stop is not None:
+            poller_stop.set()
+        if poller_thread is not None and poller_thread.is_alive():
+            poller_thread.join(timeout=1.0)
+
         if processor._progress_timer:
             processor._progress_timer.stop()
             processor._progress_timer = None
@@ -429,13 +458,19 @@ def process_video_pipeline(processor) -> None:  # noqa: C901
             processor._processor_pool.shutdown(wait=False)
             processor._processor_pool = None
 
-        for queue in [frame_queue, result_queue, progress_queue]:
-            if queue:
+        for q in [frame_queue, result_queue, progress_queue]:
+            if q:
                 try:
-                    while not queue.empty():
-                        queue.get_nowait()
+                    while not q.empty():
+                        q.get_nowait()
                 except Exception as e:  # noqa: BLE001
                     processor.logger.debug(f"清空队列失败: {e}")
+
+        if manager is not None:
+            try:
+                manager.shutdown()
+            except Exception as e:  # noqa: BLE001
+                processor.logger.debug("关闭 multiprocessing.Manager 失败: %s", e)
 
         if audio_temp_path and os.path.exists(audio_temp_path):
             try:

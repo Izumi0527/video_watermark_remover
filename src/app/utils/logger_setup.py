@@ -34,9 +34,13 @@ def setup_logging(config=None):
     root_logger = logging.getLogger()
     root_logger.setLevel(log_level)
 
-    # 清除现有处理器
+    # 清除现有处理器并释放文件句柄
     for handler in root_logger.handlers[:]:
         root_logger.removeHandler(handler)
+        try:
+            handler.close()
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).debug("关闭旧日志处理器失败: %s", exc)
 
     # 创建文件处理器 - 支持日志轮转
     try:

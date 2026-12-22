@@ -85,6 +85,27 @@ class _FakeManager:
     def Event(self):
         return _FakeEvent()
 
+    def shutdown(self) -> None:
+        return None
+
+
+class _DummyPollerStop:
+    def __init__(self, timeline: list[str] | None = None) -> None:
+        self._timeline = timeline
+
+    def set(self) -> None:
+        if self._timeline is not None:
+            self._timeline.append("timer_stop")
+
+
+def _make_fake_poller(timeline: list[str] | None = None):
+    def _starter(_interval, _poll_fn):
+        return _DummyPollerStop(timeline), SimpleNamespace(
+            is_alive=lambda: False, join=lambda timeout=None: None
+        )
+
+    return _starter
+
 
 class _FakeVideoCapture:
     CAP_PROP_FRAME_COUNT = 7
@@ -211,6 +232,7 @@ def test_pipeline_cancelled_does_not_fallback_to_chunk(monkeypatch: pytest.Monke
         def shutdown(self, wait=False):  # noqa: ARG002
             return None
 
+    monkeypatch.setattr(pipeline_module, "_start_progress_poller", _make_fake_poller())
     monkeypatch.setattr(pipeline_module.multiprocessing, "Manager", lambda: _FakeManager())
     monkeypatch.setattr(pipeline_module, "ProcessPoolExecutor", _FakePipelineExecutor)
     monkeypatch.setattr(pipeline_module.threading, "Thread", _FakeThread)
@@ -296,7 +318,7 @@ def test_multiprocess_cancelled_does_not_fallback_to_singleprocess(
     monkeypatch.setattr(multiprocess_module.multiprocessing, "Manager", lambda: _FakeManager())
     monkeypatch.setattr(multiprocess_module, "ProcessPoolExecutor", _FakeMultiprocessExecutor)
     monkeypatch.setattr(multiprocess_module, "as_completed", lambda futures: futures)
-    monkeypatch.setattr(multiprocess_module, "QTimer", _DummyTimer)
+    monkeypatch.setattr(multiprocess_module, "_start_progress_poller", _make_fake_poller())
     monkeypatch.setattr(
         multiprocess_module,
         "_calculate_chunks",
@@ -379,7 +401,7 @@ def test_pipeline_cancel_finishes_after_timer_cleanup(monkeypatch: pytest.Monkey
         def shutdown(self, wait=False):  # noqa: ARG002
             return None
 
-    monkeypatch.setattr(pipeline_module, "QTimer", _TimelineTimer)
+    monkeypatch.setattr(pipeline_module, "_start_progress_poller", _make_fake_poller(timeline))
     monkeypatch.setattr(pipeline_module.multiprocessing, "Manager", lambda: _FakeManager())
     monkeypatch.setattr(pipeline_module, "ProcessPoolExecutor", _FakePipelineExecutor)
     monkeypatch.setattr(pipeline_module.threading, "Thread", _FakeThread)
@@ -474,7 +496,7 @@ def test_pipeline_fallback_starts_after_timer_cleanup(monkeypatch: pytest.Monkey
         def shutdown(self, wait=False):  # noqa: ARG002
             return None
 
-    monkeypatch.setattr(pipeline_module, "QTimer", _TimelineTimer)
+    monkeypatch.setattr(pipeline_module, "_start_progress_poller", _make_fake_poller(timeline))
     monkeypatch.setattr(pipeline_module.multiprocessing, "Manager", lambda: _FakeManager())
     monkeypatch.setattr(pipeline_module, "ProcessPoolExecutor", _FakePipelineExecutor)
     monkeypatch.setattr(pipeline_module.threading, "Thread", _FakeThread)
@@ -568,6 +590,7 @@ def test_pipeline_memory_pressure_fallbacks_to_singleprocess(
         def shutdown(self, wait=False):  # noqa: ARG002
             return None
 
+    monkeypatch.setattr(pipeline_module, "_start_progress_poller", _make_fake_poller())
     monkeypatch.setattr(pipeline_module.multiprocessing, "Manager", lambda: _FakeManager())
     monkeypatch.setattr(pipeline_module, "ProcessPoolExecutor", _FakePipelineExecutor)
     monkeypatch.setattr(pipeline_module.threading, "Thread", _FakeThread)
@@ -656,7 +679,7 @@ def test_multiprocess_cancel_finishes_after_timer_cleanup(
         def submit(self, *args, **kwargs):  # noqa: ARG002
             return self._future
 
-    monkeypatch.setattr(multiprocess_module, "QTimer", _TimelineTimer)
+    monkeypatch.setattr(multiprocess_module, "_start_progress_poller", _make_fake_poller(timeline))
     monkeypatch.setattr(multiprocess_module.multiprocessing, "Manager", lambda: _FakeManager())
     monkeypatch.setattr(multiprocess_module, "ProcessPoolExecutor", _FakeMultiprocessExecutor)
     monkeypatch.setattr(multiprocess_module, "as_completed", lambda futures: futures)
@@ -727,7 +750,7 @@ def test_multiprocess_fallback_starts_after_timer_cleanup(
         def submit(self, *args, **kwargs):  # noqa: ARG002
             return self._future
 
-    monkeypatch.setattr(multiprocess_module, "QTimer", _TimelineTimer)
+    monkeypatch.setattr(multiprocess_module, "_start_progress_poller", _make_fake_poller(timeline))
     monkeypatch.setattr(multiprocess_module.multiprocessing, "Manager", lambda: _FakeManager())
     monkeypatch.setattr(multiprocess_module, "ProcessPoolExecutor", _FakeMultiprocessExecutor)
     monkeypatch.setattr(multiprocess_module, "as_completed", lambda futures: futures)
