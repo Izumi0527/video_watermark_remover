@@ -13,7 +13,7 @@
 import os
 from typing import Any, List
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QFileDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox, QWidget
 
 from ...utils import MEDIA_IMPORT_FILTER
@@ -128,13 +128,15 @@ class BatchFileManager:
 
             list_item = QListWidgetItem(item_text)
 
-            # 设置状态颜色
+            # 使用柔和语义前景色，避免暗色/亮色主题下强制背景导致文字不可读
             if status == ProcessingStatus.COMPLETED:
-                list_item.setBackground(Qt.GlobalColor.green)
+                list_item.setForeground(QColor("#22C55E"))
             elif status == ProcessingStatus.FAILED:
-                list_item.setBackground(Qt.GlobalColor.lightGray)
+                list_item.setForeground(QColor("#EF4444"))
             elif status == ProcessingStatus.PROCESSING:
-                list_item.setBackground(Qt.GlobalColor.cyan)
+                list_item.setForeground(QColor("#38BDF8"))
+            elif status == ProcessingStatus.CANCELLED:
+                list_item.setForeground(QColor("#F59E0B"))
 
             file_list.addItem(list_item)
 

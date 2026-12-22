@@ -29,7 +29,7 @@ def progressbar_styles(colors: dict) -> str:
     QProgressBar#detailed_progress_bar[phase="loading_models"]::chunk {{ background-color: {colors['info']}; }}
     QProgressBar#detailed_progress_bar[phase="detecting_watermarks"]::chunk {{ background-color: {colors['warning']}; }}
     QProgressBar#detailed_progress_bar[phase="processing_frames"]::chunk {{ background-color: {colors['success']}; }}
-    QProgressBar#detailed_progress_bar[phase="merging_audio"]::chunk {{ background-color: #9C27B0; }}
+    QProgressBar#detailed_progress_bar[phase="merging_audio"]::chunk {{ background-color: {colors.get('accent_purple', '#A78BFA')}; }}
     QProgressBar#detailed_progress_bar[phase="completed"]::chunk {{ background-color: {colors['success']}; }}
     QProgressBar#detailed_progress_bar[phase="error"]::chunk {{ background-color: {colors['error']}; }}
     """

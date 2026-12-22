@@ -63,7 +63,7 @@ class InpaintingParametersTab:
         )
         parent_widget.inpaint_radius_spin.setMinimum(1)
         parent_widget.inpaint_radius_spin.setMaximum(10)
-        parent_widget.inpaint_radius_spin.setValue(3)
+        parent_widget.inpaint_radius_spin.setValue(4)
         method_layout.addRow("修复半径:", parent_widget.inpaint_radius_spin)
 
         layout.addWidget(method_group)
@@ -75,11 +75,11 @@ class InpaintingParametersTab:
         parent_widget.quality_slider = QSlider(Qt.Orientation.Horizontal)
         parent_widget.quality_slider.setMinimum(1)
         parent_widget.quality_slider.setMaximum(5)
-        parent_widget.quality_slider.setValue(3)
+        parent_widget.quality_slider.setValue(4)
         parent_widget.quality_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         parent_widget.quality_slider.setTickInterval(1)
 
-        parent_widget.quality_label = QLabel("中等")
+        parent_widget.quality_label = QLabel("高")
         quality_layout.addRow("质量等级:", parent_widget.quality_slider)
         quality_layout.addRow("当前等级:", parent_widget.quality_label)
 

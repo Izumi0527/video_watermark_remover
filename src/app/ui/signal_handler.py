@@ -604,15 +604,16 @@ class SignalHandler(QObject):
                     # 转换numpy数组为QPixmap
                     import numpy as np
 
-                    # 确保是uint8类型
+                    # 确保是内存连续的 uint8 RGB 数组并复制 QImage，避免悬空内存或色差花屏
                     if first_frame.dtype != np.uint8:
                         first_frame = (first_frame * 255).astype(np.uint8)
+                    contiguous_frame = np.ascontiguousarray(first_frame)
 
-                    h, w, c = first_frame.shape
+                    h, w, _c = contiguous_frame.shape
                     bytes_per_line = 3 * w
                     q_image = QImage(
-                        first_frame.data, w, h, bytes_per_line, QImage.Format.Format_RGB888
-                    )
+                        contiguous_frame.data, w, h, bytes_per_line, QImage.Format.Format_RGB888
+                    ).copy()
                     pixmap = QPixmap.fromImage(q_image)
 
                     if not pixmap.isNull():
@@ -1244,6 +1245,14 @@ class SignalHandler(QObject):
 
     def handle_queue_clear(self):
         """处理清空队列请求"""
+        if (
+            self.batch_processor is not None
+            and hasattr(self.batch_processor, "isRunning")
+            and self.batch_processor.isRunning()
+        ):
+            self.log_panel.add_warning_log("批处理正在运行中，请先停止任务后再清空队列")
+            self.status_updated.emit("批处理运行中，无法清空队列")
+            return
         self._clear_last_batch_snapshot()
         self.file_queue_manager.clear_queue()
         self.file_panel.hide_queue()

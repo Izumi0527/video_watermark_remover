@@ -32,19 +32,20 @@ class DetectionParametersTab:
         tab = QWidget()
         layout = QVBoxLayout(tab)
 
-        # 检测敏感度组
-        sensitivity_group = QGroupBox("检测敏感度")
+        # 检测置信度阈值组
+        sensitivity_group = QGroupBox("检测置信度阈值")
         sensitivity_layout = QFormLayout(sensitivity_group)
 
         parent_widget.sensitivity_slider = QSlider(Qt.Orientation.Horizontal)
         parent_widget.sensitivity_slider.setMinimum(10)
         parent_widget.sensitivity_slider.setMaximum(100)
-        parent_widget.sensitivity_slider.setValue(50)
+        parent_widget.sensitivity_slider.setValue(25)
         parent_widget.sensitivity_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         parent_widget.sensitivity_slider.setTickInterval(10)
+        parent_widget.sensitivity_slider.setToolTip("值越低检测越敏感（专用水印模型推荐 0.25）；过高会导致漏检。")
 
-        parent_widget.sensitivity_label = QLabel("0.50")
-        sensitivity_layout.addRow("敏感度:", parent_widget.sensitivity_slider)
+        parent_widget.sensitivity_label = QLabel("0.25")
+        sensitivity_layout.addRow("置信度阈值:", parent_widget.sensitivity_slider)
         sensitivity_layout.addRow("当前值:", parent_widget.sensitivity_label)
 
         layout.addWidget(sensitivity_group)
@@ -95,14 +96,17 @@ class DetectionParametersTab:
         preprocess_layout = QVBoxLayout(preprocess_group)
 
         parent_widget.enable_blur_check = QCheckBox("启用高斯模糊预处理")
-        parent_widget.enable_blur_check.setChecked(True)
+        parent_widget.enable_blur_check.setChecked(False)
+        parent_widget.enable_blur_check.setToolTip("常规清晰视频无需开启；仅用于检测，可能模糊水印文字导致漏检。")
         preprocess_layout.addWidget(parent_widget.enable_blur_check)
 
         parent_widget.enable_sharp_check = QCheckBox("启用锐化预处理")
+        parent_widget.enable_sharp_check.setToolTip("仅用于检测；可增强低对比度水印边缘。")
         preprocess_layout.addWidget(parent_widget.enable_sharp_check)
 
         parent_widget.enable_denoise_check = QCheckBox("启用降噪预处理")
-        parent_widget.enable_denoise_check.setChecked(True)
+        parent_widget.enable_denoise_check.setChecked(False)
+        parent_widget.enable_denoise_check.setToolTip("常规清晰视频无需开启；CPU 降噪会显著拖慢处理速度并可能模糊水印文字。")
         preprocess_layout.addWidget(parent_widget.enable_denoise_check)
 
         layout.addWidget(preprocess_group)

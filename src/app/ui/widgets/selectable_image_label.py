@@ -126,28 +126,57 @@ class SelectableImageLabel(QLabel):
             self.setText(f"❌ 文件加载失败\n{str(e)}")
             return False
 
-    def setImageFromArray(self, image_array: "NDArray[np.uint8]") -> bool:
+    def setImageFromArray(
+        self,
+        image_array: "NDArray[np.uint8]",
+        color_format: str = "rgb",
+    ) -> bool:
         """
-        从numpy数组设置图像
+        从 numpy 数组设置图像。
 
         Args:
-            image_array: OpenCV格式的图像数组 (BGR)
+            image_array: 图像数组；默认按 RGB 解析（与 extract_video_first_frame /
+                PreviewPanel.set_image_from_array 保持一致），传入 "bgr" 时自动转换。
+            color_format: 颜色通道格式（"rgb" 或 "bgr"）。
 
         Returns:
             转换是否成功
         """
         try:
-            # 延迟导入：只在实际使用时才导入OpenCV和NumPy
+            # 延迟导入：只在实际使用时才导入 OpenCV 和 NumPy
             import cv2
+            import numpy as np
 
-            # 转换BGR到RGB
-            rgb_image = cv2.cvtColor(image_array, cv2.COLOR_BGR2RGB)
+            if image_array is None or image_array.size == 0:
+                self.setText("❌ 图像数组为空")
+                return False
 
-            # 转换为QPixmap
+            arr = image_array
+            if arr.dtype != np.uint8:
+                max_val = float(np.max(arr)) if arr.size > 0 else 1.0
+                scale = 255.0 if max_val <= 1.0 else 1.0
+                arr = np.clip(arr * scale, 0, 255).astype(np.uint8)
+
+            fmt = str(color_format or "rgb").strip().lower()
+            if arr.ndim == 2:
+                rgb_image = cv2.cvtColor(arr, cv2.COLOR_GRAY2RGB)
+            elif arr.ndim == 3 and arr.shape[2] == 4:
+                code = cv2.COLOR_BGRA2RGB if fmt == "bgr" else cv2.COLOR_RGBA2RGB
+                rgb_image = cv2.cvtColor(arr, code)
+            elif arr.ndim == 3 and arr.shape[2] == 3:
+                rgb_image = cv2.cvtColor(arr, cv2.COLOR_BGR2RGB) if fmt == "bgr" else arr
+            else:
+                self.setText(f"❌ 不支持的图像数组维度: {arr.shape}")
+                return False
+
+            # 确保内存连续与独立拷贝，避免悬空内存或行错位花屏
+            rgb_image = np.ascontiguousarray(rgb_image)
             h, w, ch = rgb_image.shape
             bytes_per_line = ch * w
 
-            qt_image = QImage(rgb_image.data, w, h, bytes_per_line, QImage.Format.Format_RGB888)
+            qt_image = QImage(
+                rgb_image.data, w, h, bytes_per_line, QImage.Format.Format_RGB888
+            ).copy()
             self.original_pixmap = QPixmap.fromImage(qt_image)
 
             # 清空之前的选择

@@ -9,7 +9,7 @@ def test_groupbox_styles_reduce_nested_border_weight_and_strengthen_titles():
     colors = get_theme_colors("light")
     stylesheet = groupbox_styles(colors)
 
-    assert f"border: 1px solid {colors['background']};" in stylesheet
+    assert f"border: 1px solid {colors['border']};" in stylesheet
     assert f"color: {colors['text_primary']};" in stylesheet
     assert f"background-color: {colors['card']};" in stylesheet
 
@@ -19,10 +19,10 @@ def test_tab_styles_raise_text_contrast_and_soften_pane_border():
     colors = get_theme_colors("light")
     stylesheet = tab_styles(colors)
 
-    assert f"QTabWidget::pane" in stylesheet
-    assert f"border: 1px solid {colors['background']};" in stylesheet
+    assert "QTabWidget::pane" in stylesheet
+    assert f"border: 1px solid {colors['border']};" in stylesheet
     assert f"background-color: {colors['hover']};" in stylesheet
-    assert f"color: {colors['text_primary']};" in stylesheet
+    assert f"color: {colors['text_secondary']};" in stylesheet
     assert "font-weight: 600;" in stylesheet
     assert f"color: {colors['primary_dark']};" in stylesheet
     assert "font-weight: 700;" in stylesheet

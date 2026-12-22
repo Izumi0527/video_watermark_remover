@@ -1,8 +1,12 @@
 """下拉框样式片段。"""
 
+from .icons import get_chevron_icon_path
+
 
 def combobox_styles(colors: dict) -> str:
     """下拉框样式."""
+    on_primary = colors.get("on_primary", "#FFFFFF")
+    arrow_path = get_chevron_icon_path(colors, direction="down")
     return f"""
     QComboBox {{
         background-color: {colors['surface']};
@@ -83,7 +87,7 @@ def combobox_styles(colors: dict) -> str:
         padding: 6px;
         outline: none;
         selection-background-color: {colors['primary']};
-        selection-color: {colors['surface']};
+        selection-color: {on_primary};
     }}
 
     QAbstractItemView#log_toolbar_combo_view::item {{
@@ -100,11 +104,11 @@ def combobox_styles(colors: dict) -> str:
 
     QAbstractItemView#log_toolbar_combo_view::item:selected {{
         background-color: {colors['primary']};
-        color: {colors['surface']};
+        color: {on_primary};
     }}
 
     QComboBox::down-arrow {{
-        image: url(data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTIiIGhlaWdodD0iOCIgdmlld0JveD0iMCAwIDEyIDgiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHBhdGggZD0iTTEgMUw2IDZMMTEgMSIgc3Rya2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Rya2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+);
+        image: url("{arrow_path}");
         width: 12px;
         height: 8px;
     }}
@@ -116,7 +120,7 @@ def combobox_styles(colors: dict) -> str:
         border-radius: 10px;
         padding: 4px;
         selection-background-color: {colors['primary']};
-        selection-color: white;
+        selection-color: {on_primary};
         outline: none;
     }}
 
@@ -132,6 +136,6 @@ def combobox_styles(colors: dict) -> str:
 
     QComboBox QAbstractItemView::item:selected {{
         background-color: {colors['primary']};
-        color: {colors['surface']};
+        color: {on_primary};
     }}
     """

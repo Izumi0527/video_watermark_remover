@@ -1,5 +1,6 @@
 import logging
 import time
+from typing import Optional
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPixmap
@@ -27,11 +28,16 @@ class PreviewPanel(QWidget):
     # 信号定义
     manual_selection_changed = pyqtSignal(list)  # 手动选择区域变化
 
+    # 统一预览区留白比例（与 SelectableImageLabel 保持一致）
+    _PREVIEW_MARGIN_RATIO = 0.1
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.logger = logging.getLogger(__name__)
         self._current_image = None
         self._processed_image = None
+        self._original_pixmap: Optional[QPixmap] = None
+        self._processed_pixmap: Optional[QPixmap] = None
         self._last_processing_preview_ts = 0.0
         self._init_ui()
 
@@ -64,6 +70,10 @@ class PreviewPanel(QWidget):
         group_layout.addWidget(self.preview_tabs)
         layout.addWidget(self.preview_group)
 
+        # 切换标签页或拖动对比分割条时同步按实际可视尺寸刷新缩放
+        self.preview_tabs.currentChanged.connect(self._on_preview_tab_changed)
+        self.comparison_splitter.splitterMoved.connect(lambda *_: self._refresh_all_previews())
+
     def _create_simple_preview_tab(self):
         """创建简单预览标签页"""
         self.simple_preview_tab = QWidget()
@@ -72,11 +82,10 @@ class PreviewPanel(QWidget):
         self.preview_area = QLabel("🖼️ 文件预览区域\n\n请选择图片或视频文件进行预览")
         self.preview_area.setObjectName("preview_placeholder")
         self.preview_area.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_area.setMinimumSize(640, 360)
-        # 设置size policy让预览区域充分扩展
-        self.preview_area.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        # 样式将由 style_manager 统一管理
-        simple_layout.addWidget(self.preview_area, 1)  # 添加stretch factor
+        self.preview_area.setMinimumSize(200, 180)
+        # 使用 Ignored 策略避免 QLabel.sizeHint 反推撑大布局，改由 _render_scaled_pixmap 动态缩放
+        self.preview_area.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        simple_layout.addWidget(self.preview_area, 1)
 
         self.preview_tabs.addTab(self.simple_preview_tab, "📷 简单预览")
 
@@ -151,41 +160,75 @@ class PreviewPanel(QWidget):
         image_label = QLabel("暂无文件")
         image_label.setObjectName("image_label")  # 设置对象名以便查找
         image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        image_label.setMinimumSize(450, 320)
-        # 设置image_label的size policy
-        image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        # 样式将由 style_manager 统一管理
-        layout.addWidget(image_label, 1)  # 添加伸缩因子，让图像充满剩余空间
+        image_label.setMinimumSize(200, 180)
+        # 使用 Ignored 策略配合动态缩放，确保对比双栏与简单/手动预览尺寸比例一致
+        image_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        layout.addWidget(image_label, 1)
 
         return frame
+
+    def _resolve_target_size(self, label: QLabel) -> tuple[int, int]:
+        """计算标签的可用缩放尺寸（带统一 0.1 留白比例，与手动选择区域一致）。"""
+        rect = label.contentsRect()
+        avail_w = rect.width()
+        avail_h = rect.height()
+        if avail_w < 64 or avail_h < 64:
+            # 标签处于未激活 Tab 时尺寸可能尚未完成布局，回退到外层预览容器尺寸
+            tabs_rect = self.preview_tabs.contentsRect()
+            avail_w = max(avail_w, tabs_rect.width() - 32)
+            avail_h = max(avail_h, tabs_rect.height() - 64)
+            if label in (self.original_image_label, self.processed_image_label):
+                avail_w = max(120, avail_w // 2 - 24)
+                avail_h = max(120, avail_h - 64)
+        scale_ratio = 1.0 - self._PREVIEW_MARGIN_RATIO
+        target_w = max(64, int(avail_w * scale_ratio))
+        target_h = max(64, int(avail_h * scale_ratio))
+        return target_w, target_h
+
+    def _render_scaled_pixmap(self, label: Optional[QLabel], pixmap: Optional[QPixmap]) -> None:
+        """按标签实际可视尺寸平滑等比缩放渲染，避免硬编码小尺寸缩略图。"""
+        if label is None or pixmap is None or pixmap.isNull():
+            return
+        target_w, target_h = self._resolve_target_size(label)
+        scaled = pixmap.scaled(
+            target_w,
+            target_h,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        label.setPixmap(scaled)
+        label.setText("")
+
+    def _refresh_all_previews(self) -> None:
+        """刷新三个预览区域的自适应缩放图像。"""
+        if self._original_pixmap is not None and not self._original_pixmap.isNull():
+            self._render_scaled_pixmap(self.preview_area, self._original_pixmap)
+            self._render_scaled_pixmap(self.original_image_label, self._original_pixmap)
+        if self._processed_pixmap is not None and not self._processed_pixmap.isNull():
+            self._render_scaled_pixmap(self.processed_image_label, self._processed_pixmap)
+        if (
+            hasattr(self, "image_selector")
+            and self.image_selector.image_label.original_pixmap is not None
+        ):
+            self.image_selector.image_label._update_scaled_pixmap()
+
+    def _on_preview_tab_changed(self, _index: int) -> None:
+        """切换标签页后按新可视尺寸重算缩放。"""
+        self._refresh_all_previews()
+
+    def resizeEvent(self, event) -> None:
+        """窗口或面板尺寸变化时同步刷新三个预览区域。"""
+        super().resizeEvent(event)
+        self._refresh_all_previews()
 
     def set_image(self, image_path):
         """设置预览图像"""
         try:
-            # 清除之前的内联样式，让全局样式生效
-            self.preview_area.setStyleSheet("")
-
             pixmap = QPixmap(image_path)
             if not pixmap.isNull():
-                # 缩放图像以适应预览区域
-                scaled_pixmap = pixmap.scaled(
-                    640,
-                    360,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-                self.preview_area.setPixmap(scaled_pixmap)
-                self.preview_area.setText("")  # 清空文本
-
-                # 同时更新对比区域的原图
-                original_scaled = pixmap.scaled(
-                    450,
-                    320,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-                self.original_image_label.setPixmap(original_scaled)
-                self.original_image_label.setText("")
+                self._original_pixmap = pixmap
+                self._render_scaled_pixmap(self.preview_area, pixmap)
+                self._render_scaled_pixmap(self.original_image_label, pixmap)
 
                 self._current_image = image_path
                 self.logger.info(f"Image preview updated: {image_path}")
@@ -195,43 +238,26 @@ class PreviewPanel(QWidget):
             self.logger.error(f"Error setting preview image: {e}")
 
     def set_image_from_array(self, image_array):
-        """从 numpy 数组设置预览图像（用于视频第一帧）"""
+        """从 numpy 数组设置预览图像（RGB 格式，用于视频第一帧）"""
         try:
             import numpy as np
             from PyQt6.QtGui import QImage
 
-            # 清除之前的内联样式，让全局样式生效
-            self.preview_area.setStyleSheet("")
-
-            # 确保是 uint8 类型的 RGB 数组
             if image_array.dtype != np.uint8:
                 image_array = (image_array * 255).astype(np.uint8)
+            contiguous_array = np.ascontiguousarray(image_array)
 
-            h, w, c = image_array.shape
+            h, w, _c = contiguous_array.shape
             bytes_per_line = 3 * w
-            q_image = QImage(image_array.data, w, h, bytes_per_line, QImage.Format.Format_RGB888)
+            q_image = QImage(
+                contiguous_array.data, w, h, bytes_per_line, QImage.Format.Format_RGB888
+            ).copy()
             pixmap = QPixmap.fromImage(q_image)
 
             if not pixmap.isNull():
-                # 缩放图像以适应预览区域
-                scaled_pixmap = pixmap.scaled(
-                    640,
-                    360,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-                self.preview_area.setPixmap(scaled_pixmap)
-                self.preview_area.setText("")
-
-                # 同时更新对比区域的原图
-                original_scaled = pixmap.scaled(
-                    450,
-                    320,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-                self.original_image_label.setPixmap(original_scaled)
-                self.original_image_label.setText("")
+                self._original_pixmap = pixmap
+                self._render_scaled_pixmap(self.preview_area, pixmap)
+                self._render_scaled_pixmap(self.original_image_label, pixmap)
 
                 self.logger.info("Video first frame preview set")
             else:
@@ -244,32 +270,37 @@ class PreviewPanel(QWidget):
         try:
             import cv2
 
-            cap = cv2.VideoCapture(video_path)
+            cap = None
+            try:
+                cap = cv2.VideoCapture(video_path)
+                if cap.isOpened():
+                    fps = cap.get(cv2.CAP_PROP_FPS)
+                    frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+                    duration = frame_count / fps if fps > 0 else 0
+                    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+                    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-            if cap.isOpened():
-                fps = cap.get(cv2.CAP_PROP_FPS)
-                frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-                duration = frame_count / fps if fps > 0 else 0
-                width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-                height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-                cap.release()
-
-                placeholder_text = (
-                    f"🎬 视频文件\n\n"
-                    f"分辨率: {width}x{height}\n"
-                    f"帧率: {fps:.2f} fps\n"
-                    f"总帧数: {frame_count}\n"
-                    f"时长: {duration:.2f} 秒"
-                )
-            else:
-                placeholder_text = "🎬 视频文件\n\n无法读取视频信息"
+                    placeholder_text = (
+                        f"🎬 视频文件\n\n"
+                        f"分辨率: {width}x{height}\n"
+                        f"帧率: {fps:.2f} fps\n"
+                        f"总帧数: {frame_count}\n"
+                        f"时长: {duration:.2f} 秒"
+                    )
+                else:
+                    placeholder_text = "🎬 视频文件\n\n无法读取视频信息"
+            finally:
+                if cap is not None:
+                    cap.release()
 
             self.preview_area.clear()
             self.preview_area.setText(placeholder_text)
             # 使用属性选择器而不是内联样式
             self.preview_area.setProperty("state", "video")
-            self.preview_area.style().unpolish(self.preview_area)
-            self.preview_area.style().polish(self.preview_area)
+            style = self.preview_area.style()
+            if style is not None:
+                style.unpolish(self.preview_area)
+                style.polish(self.preview_area)
             self.logger.info(f"Video placeholder shown for: {video_path}")
         except Exception as e:
             self.logger.error(f"Error showing video placeholder: {e}")
@@ -277,22 +308,16 @@ class PreviewPanel(QWidget):
     def set_processed_image(self, processed_pixmap, processing_info=None):
         """设置处理后的图像"""
         if processed_pixmap and not processed_pixmap.isNull():
-            # 更新对比区域的处理后图像
-            scaled_pixmap = processed_pixmap.scaled(
-                450,
-                320,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self.processed_image_label.setPixmap(scaled_pixmap)
-            self.processed_image_label.setText("")
+            self._processed_pixmap = processed_pixmap
             self._processed_image = processed_pixmap
+            self._render_scaled_pixmap(self.processed_image_label, processed_pixmap)
 
             # 更新对比信息显示
             self._update_comparison_info(processing_info)
 
-            # 自动切换到对比标签页
+            # 自动切换到对比标签页并按新可视尺寸刷新双栏
             self.preview_tabs.setCurrentWidget(self.comparison_tab)
+            self._refresh_all_previews()
             self.logger.info("Processed image preview updated")
 
     def update_processing_preview_from_bgr(self, frame_bgr) -> None:
@@ -319,11 +344,11 @@ class PreviewPanel(QWidget):
             if h <= 0 or w <= 0 or c < 3:
                 return
 
-            # BGR -> RGB（避免依赖 cv2，直接使用数组翻转通道）
-            frame_rgb = frame_bgr[:, :, :3][:, :, ::-1]
-
+            # BGR -> RGB（确保连续内存避免 QImage 行错位或花屏）
+            import numpy as np
             from PyQt6.QtGui import QImage, QPixmap
 
+            frame_rgb = np.ascontiguousarray(frame_bgr[:, :, :3][:, :, ::-1])
             bytes_per_line = 3 * w
             q_image = QImage(
                 frame_rgb.data, w, h, bytes_per_line, QImage.Format.Format_RGB888
@@ -332,14 +357,8 @@ class PreviewPanel(QWidget):
             if pixmap.isNull():
                 return
 
-            scaled_pixmap = pixmap.scaled(
-                450,
-                320,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self.processed_image_label.setPixmap(scaled_pixmap)
-            self.processed_image_label.setText("")
+            self._processed_pixmap = pixmap
+            self._render_scaled_pixmap(self.processed_image_label, pixmap)
 
         except Exception as e:
             self.logger.debug(f"更新处理中预览失败: {e}")
@@ -360,6 +379,8 @@ class PreviewPanel(QWidget):
 
         self._current_image = None
         self._processed_image = None
+        self._original_pixmap = None
+        self._processed_pixmap = None
 
     def get_current_tab_index(self):
         """获取当前标签页索引"""
@@ -390,10 +411,10 @@ class PreviewPanel(QWidget):
             self.logger.error(f"Error setting manual selection image: {e}")
             return False
 
-    def set_manual_selection_image_from_array(self, image_array):
-        """从数组为手动选择设置图像"""
+    def set_manual_selection_image_from_array(self, image_array, color_format: str = "rgb"):
+        """从数组为手动选择设置图像（默认 RGB，可显式指定 bgr）。"""
         try:
-            success = self.image_selector.setImageFromArray(image_array)
+            success = self.image_selector.setImageFromArray(image_array, color_format=color_format)
             if success:
                 self.logger.info("Manual selection image set from array")
             else:
@@ -468,13 +489,16 @@ class PreviewPanel(QWidget):
         self.processed_image_label.clear()
         self.processed_image_label.setText("暂无文件")
         self._processed_image = None
+        self._processed_pixmap = None
 
     def _set_comparison_state(self, state: str):
         """设置对比信息标签的状态（用于样式切换）"""
         self.comparison_info_label.setProperty("state", state)
         # 强制刷新样式
-        self.comparison_info_label.style().unpolish(self.comparison_info_label)
-        self.comparison_info_label.style().polish(self.comparison_info_label)
+        style = self.comparison_info_label.style()
+        if style is not None:
+            style.unpolish(self.comparison_info_label)
+            style.polish(self.comparison_info_label)
 
     def switch_to_comparison_tab(self):
         """切换到对比标签页"""

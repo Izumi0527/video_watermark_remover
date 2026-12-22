@@ -152,17 +152,13 @@ class ControlPanel(QWidget):
         main_layout.addWidget(params_group, 1)  # stretch=1，让参数设置占据所有剩余空间
 
     def _on_start_processing(self):
-        """处理开始处理按钮点击"""
+        """处理开始处理按钮点击（按钮状态由 SignalHandler 统一管理）"""
         self.logger.debug("Start processing requested")
-        self.btn_start_processing.setEnabled(False)
-        self.btn_stop_processing.setEnabled(True)
         self.start_processing_requested.emit()
 
     def _on_stop_processing(self):
-        """处理停止处理按钮点击"""
+        """处理停止处理按钮点击（按钮状态由 SignalHandler 统一管理）"""
         self.logger.debug("Stop processing requested")
-        self.btn_start_processing.setEnabled(True)
-        self.btn_stop_processing.setEnabled(False)
         self.stop_processing_requested.emit()
 
     def set_start_button_enabled(self, enabled):

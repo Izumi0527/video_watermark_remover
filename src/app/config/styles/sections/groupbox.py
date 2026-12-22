@@ -6,7 +6,7 @@ def groupbox_styles(colors: dict) -> str:
     return f"""
     QGroupBox {{
         background-color: {colors['card']};
-        border: 1px solid {colors['background']};
+        border: 1px solid {colors['border']};
         border-radius: 10px;
         margin-top: 1.2em;
         padding: 14px;

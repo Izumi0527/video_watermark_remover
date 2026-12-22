@@ -72,9 +72,9 @@ class ImageSelectorWidget(QWidget):
             self.info_label.setText("拖拽鼠标选择水印区域")
         return result
 
-    def setImageFromArray(self, image_array: "np.ndarray") -> bool:
-        """从数组设置图像"""
-        result = self.image_label.setImageFromArray(image_array)
+    def setImageFromArray(self, image_array: "np.ndarray", color_format: str = "rgb") -> bool:
+        """从数组设置图像（默认 RGB，可显式指定 bgr）。"""
+        result = self.image_label.setImageFromArray(image_array, color_format=color_format)
         if result:
             self.info_label.setText("拖拽鼠标选择水印区域")
         return result

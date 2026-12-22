@@ -1,4 +1,5 @@
 import logging
+import os
 from datetime import datetime
 from typing import TYPE_CHECKING, Dict, Optional
 
@@ -19,7 +20,14 @@ from PyQt6.QtWidgets import (
 if TYPE_CHECKING:
     from ...config.styles.manager import ModernStyleManager
 
-from .log_rendering import LogEntry, render_log_document_html
+from .log_rendering import LogEntry, render_log_document_html, render_log_entry_html
+
+_LOG_LEVEL_PRIORITY = {
+    "DEBUG": 10,
+    "INFO": 20,
+    "WARNING": 30,
+    "ERROR": 40,
+}
 
 
 class LogPanel(QWidget):
@@ -47,13 +55,25 @@ class LogPanel(QWidget):
         self._style_manager = style_manager
         self.refresh_log_view()
 
+    def _should_display_entry(self, entry_level: str) -> bool:
+        """根据当前日志级别下拉选项判断是否展示该条目。"""
+        if not hasattr(self, "log_level_combo") or self.log_level_combo is None:
+            return True
+        threshold_name = self.log_level_combo.currentText().upper()
+        threshold = _LOG_LEVEL_PRIORITY.get(threshold_name, _LOG_LEVEL_PRIORITY["INFO"])
+        level_value = _LOG_LEVEL_PRIORITY.get(entry_level.upper(), _LOG_LEVEL_PRIORITY["INFO"])
+        return level_value >= threshold
+
+    def _filtered_entries(self) -> list[LogEntry]:
+        return [entry for entry in self._log_entries if self._should_display_entry(entry.level)]
+
     def refresh_log_view(self) -> None:
-        """按当前主题重新渲染日志内容，避免切换主题后旧日志样式残留或串行混排。"""
+        """按当前主题和级别过滤重新渲染日志内容。"""
         if not hasattr(self, "log_text_edit") or self.log_text_edit is None:
             return
 
         log_colors = self._get_log_colors()
-        html = render_log_document_html(self._log_entries, log_colors)
+        html = render_log_document_html(self._filtered_entries(), log_colors)
         self.log_text_edit.setHtml(html)
 
         cursor = self.log_text_edit.textCursor()
@@ -81,14 +101,14 @@ class LogPanel(QWidget):
                 "MESSAGE": colors.get("text_primary", "#FFFFFF"),
             }
         else:
-            # 默认颜色（深色主题）
+            # 无 style_manager 时使用中性高对比回退色，避免亮/暗底不可读
             return {
-                "DEBUG": "#888888",
-                "INFO": "#FFFFFF",
-                "WARNING": "#FFAA00",
-                "ERROR": "#FF4444",
-                "TIMESTAMP": "#888888",
-                "MESSAGE": "#FFFFFF",
+                "DEBUG": "#7C8598",
+                "INFO": "#4B5563",
+                "WARNING": "#D97706",
+                "ERROR": "#DC2626",
+                "TIMESTAMP": "#6B7280",
+                "MESSAGE": "#4B5563",
             }
 
     def _init_ui(self):
@@ -200,8 +220,9 @@ class LogPanel(QWidget):
         pass
 
     def _on_log_level_changed(self, level):
-        """日志级别变化处理"""
+        """日志级别变化处理并刷新过滤视图"""
         self.logger.info(f"Log level changed to: {level}")
+        self.refresh_log_view()
 
     def _clear_log(self):
         """清空日志"""
@@ -211,6 +232,7 @@ class LogPanel(QWidget):
     def _save_log(self):
         """保存日志到文件"""
         try:
+            os.makedirs("logs", exist_ok=True)
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             filename = f"logs/processing_log_{timestamp}.txt"
 
@@ -222,14 +244,28 @@ class LogPanel(QWidget):
             self._add_log_message("ERROR", f"❌ 保存日志失败: {str(e)}")
 
     def _add_log_message(self, level, message):
-        """添加日志消息"""
+        """添加日志消息（优先增量追加，超上限时全量重建）"""
         timestamp = datetime.now().strftime("%H:%M:%S")
-        self._log_entries.append(LogEntry(timestamp=timestamp, level=level, message=message))
+        entry = LogEntry(timestamp=timestamp, level=level, message=message)
+        self._log_entries.append(entry)
 
-        # 控制最大行数
-        self._limit_log_lines()
+        trimmed = len(self._log_entries) > self._max_lines
+        if trimmed:
+            self._limit_log_lines()
+            self.refresh_log_view()
+            return
 
-        self.refresh_log_view()
+        if not self._should_display_entry(entry.level):
+            return
+
+        if hasattr(self, "log_text_edit") and self.log_text_edit is not None:
+            entry_html = render_log_entry_html(entry, self._get_log_colors())
+            self.log_text_edit.append(entry_html)
+            if self.auto_scroll_checkbox.isChecked():
+                cursor = self.log_text_edit.textCursor()
+                cursor.movePosition(QTextCursor.MoveOperation.End)
+                self.log_text_edit.setTextCursor(cursor)
+                self.log_text_edit.ensureCursorVisible()
 
     def _limit_log_lines(self):
         """限制日志行数"""

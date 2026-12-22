@@ -72,7 +72,7 @@ class PerformanceParametersTab:
         )
         parent_widget.gpu_memory_spin.setMinimum(512)
         parent_widget.gpu_memory_spin.setMaximum(16384)
-        parent_widget.gpu_memory_spin.setValue(2048)
+        parent_widget.gpu_memory_spin.setValue(4096)
         parent_widget.gpu_memory_spin.setSuffix(" MB")
         gpu_layout.addWidget(QLabel("GPU内存限制:"))
         gpu_layout.addWidget(parent_widget.gpu_memory_spin)
@@ -90,7 +90,7 @@ class PerformanceParametersTab:
         )
         parent_widget.cache_size_spin.setMinimum(64)
         parent_widget.cache_size_spin.setMaximum(4096)
-        parent_widget.cache_size_spin.setValue(512)
+        parent_widget.cache_size_spin.setValue(1024)
         parent_widget.cache_size_spin.setSuffix(" MB")
         cache_layout.addRow("缓存大小:", parent_widget.cache_size_spin)
 

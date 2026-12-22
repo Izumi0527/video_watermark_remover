@@ -3,6 +3,12 @@
 
 def button_styles(colors: dict) -> str:
     """按钮样式."""
+    on_primary = colors.get("on_primary", "#FFFFFF")
+    success_hover = colors.get("success_hover", colors["success"])
+    success_pressed = colors.get("success_pressed", colors["success"])
+    error_hover = colors.get("error_hover", colors["error"])
+    error_pressed = colors.get("error_pressed", colors["error"])
+    accent_text = colors.get("accent_text", colors["primary"])
     return f"""
     QPushButton {{
         background-color: {colors['surface']};
@@ -21,7 +27,7 @@ def button_styles(colors: dict) -> str:
 
     QPushButton:pressed {{
         background-color: {colors['primary_dark']};
-        color: white;
+        color: {on_primary};
     }}
 
     QPushButton:disabled {{
@@ -32,14 +38,14 @@ def button_styles(colors: dict) -> str:
 
     QPushButton#btn_start {{
         background-color: {colors['success']};
-        color: white;
+        color: {on_primary};
         border: none;
         font-size: 14px;
         font-weight: bold;
     }}
 
-    QPushButton#btn_start:hover {{ background-color: #66BB6A; }}
-    QPushButton#btn_start:pressed {{ background-color: #388E3C; }}
+    QPushButton#btn_start:hover {{ background-color: {success_hover}; }}
+    QPushButton#btn_start:pressed {{ background-color: {success_pressed}; }}
 
     QPushButton#btn_start:disabled {{
         background-color: {colors['surface']};
@@ -49,14 +55,14 @@ def button_styles(colors: dict) -> str:
 
     QPushButton#btn_stop {{
         background-color: {colors['error']};
-        color: white;
+        color: {on_primary};
         border: none;
         font-size: 14px;
         font-weight: bold;
     }}
 
-    QPushButton#btn_stop:hover {{ background-color: #EF5350; }}
-    QPushButton#btn_stop:pressed {{ background-color: #C62828; }}
+    QPushButton#btn_stop:hover {{ background-color: {error_hover}; }}
+    QPushButton#btn_stop:pressed {{ background-color: {error_pressed}; }}
 
     QPushButton#btn_stop:disabled {{
         background-color: {colors['surface']};
@@ -93,21 +99,23 @@ def button_styles(colors: dict) -> str:
 
     QPushButton#success {{
         background-color: {colors['success']};
-        color: white;
+        color: {on_primary};
         border: none;
         font-weight: bold;
     }}
 
-    QPushButton#success:hover {{ background-color: #66BB6A; }}
+    QPushButton#success:hover {{ background-color: {success_hover}; }}
+    QPushButton#success:pressed {{ background-color: {success_pressed}; }}
 
     QPushButton#danger {{
         background-color: {colors['error']};
-        color: white;
+        color: {on_primary};
         border: none;
         font-weight: bold;
     }}
 
-    QPushButton#danger:hover {{ background-color: #EF5350; }}
+    QPushButton#danger:hover {{ background-color: {error_hover}; }}
+    QPushButton#danger:pressed {{ background-color: {error_pressed}; }}
 
     QPushButton#btn_clear {{
         background-color: {colors['surface']};
@@ -128,7 +136,7 @@ def button_styles(colors: dict) -> str:
 
     QPushButton#btn_clear:hover, QPushButton#btn_clear_log:hover, QPushButton#btn_save_log:hover {{
          border-color: {colors['primary']};
-         color: {colors['primary']};
+         color: {accent_text};
     }}
 
     QPushButton#btn_export, QPushButton#btn_theme_toggle {{

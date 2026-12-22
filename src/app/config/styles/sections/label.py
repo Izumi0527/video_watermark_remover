@@ -19,7 +19,7 @@ def label_styles(colors: dict) -> str:
 
     QLabel[class="subtitle"] {{
         font-size: 12px;
-        color: {colors['primary_dark']};
+        color: {colors.get('accent_text', colors['primary_dark'])};
         font-weight: 500;
     }}
 

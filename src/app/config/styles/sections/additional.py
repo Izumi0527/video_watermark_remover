@@ -3,6 +3,11 @@
 
 def additional_styles(colors: dict) -> str:
     """附加组件样式."""
+    on_primary = colors.get("on_primary", "#FFFFFF")
+    success_hover = colors.get("success_hover", colors["success"])
+    success_pressed = colors.get("success_pressed", colors["success"])
+    error_hover = colors.get("error_hover", colors["error"])
+    error_pressed = colors.get("error_pressed", colors["error"])
     return f"""
     QSplitter::handle {{
         background-color: transparent;
@@ -35,6 +40,25 @@ def additional_styles(colors: dict) -> str:
 
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
+
+    QScrollBar:horizontal {{
+        background-color: transparent;
+        height: 10px;
+        margin: 0px;
+    }}
+
+    QScrollBar::handle:horizontal {{
+        background-color: {colors['text_disabled']};
+        border-radius: 5px;
+        min-width: 20px;
+    }}
+
+    QScrollBar::handle:horizontal:hover {{
+        background-color: {colors['text_secondary']};
+    }}
+
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0px; }}
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}
 
     QToolTip {{
         background-color: {colors['card']};
@@ -113,7 +137,6 @@ def additional_styles(colors: dict) -> str:
 
     QLabel#info_label {{
         color: {colors['text_secondary']};
-        font-style: italic;
         padding-left: 10px;
     }}
 
@@ -128,7 +151,7 @@ def additional_styles(colors: dict) -> str:
     QLabel#phase_text {{
         font-size: 14px;
         font-weight: bold;
-        color: {colors['text_secondary']};
+        color: {colors['text_primary']};
     }}
 
     QFrame#info_container {{
@@ -153,7 +176,7 @@ def additional_styles(colors: dict) -> str:
     /* 成功按钮 (绿色) */
     QPushButton#btn_success {{
         background-color: {colors['success']};
-        color: white;
+        color: {on_primary};
         border: none;
         border-radius: 5px;
         padding: 8px 16px;
@@ -162,7 +185,11 @@ def additional_styles(colors: dict) -> str:
     }}
 
     QPushButton#btn_success:hover {{
-        background-color: #45a049;
+        background-color: {success_hover};
+    }}
+
+    QPushButton#btn_success:pressed {{
+        background-color: {success_pressed};
     }}
 
     QPushButton#btn_success:disabled {{
@@ -173,7 +200,7 @@ def additional_styles(colors: dict) -> str:
     /* 危险按钮 (红色) */
     QPushButton#btn_danger {{
         background-color: {colors['error']};
-        color: white;
+        color: {on_primary};
         border: none;
         border-radius: 5px;
         padding: 8px 16px;
@@ -182,7 +209,11 @@ def additional_styles(colors: dict) -> str:
     }}
 
     QPushButton#btn_danger:hover {{
-        background-color: #da190b;
+        background-color: {error_hover};
+    }}
+
+    QPushButton#btn_danger:pressed {{
+        background-color: {error_pressed};
     }}
 
     QPushButton#btn_danger:disabled {{
@@ -195,7 +226,6 @@ def additional_styles(colors: dict) -> str:
     /* 队列信息标签 */
     QLabel#queue_info_label {{
         color: {colors['text_secondary']};
-        font-style: italic;
     }}
 
     /* 批处理统计标签通用样式 */
@@ -203,40 +233,40 @@ def additional_styles(colors: dict) -> str:
         font-weight: bold;
         padding: 5px;
         background-color: {colors['info']};
-        color: white;
-        border-radius: 3px;
+        color: {on_primary};
+        border-radius: 4px;
     }}
 
     QLabel#batch_stat_success {{
         font-weight: bold;
         padding: 5px;
         background-color: {colors['success']};
-        color: white;
-        border-radius: 3px;
+        color: {on_primary};
+        border-radius: 4px;
     }}
 
     QLabel#batch_stat_failed {{
         font-weight: bold;
         padding: 5px;
         background-color: {colors['error']};
-        color: white;
-        border-radius: 3px;
+        color: {on_primary};
+        border-radius: 4px;
     }}
 
     QLabel#batch_stat_waiting {{
         font-weight: bold;
         padding: 5px;
         background-color: {colors['warning']};
-        color: white;
-        border-radius: 3px;
+        color: {on_primary};
+        border-radius: 4px;
     }}
 
     QLabel#batch_stat_concurrent {{
         font-weight: bold;
         padding: 5px;
         background-color: {colors['primary']};
-        color: white;
-        border-radius: 3px;
+        color: {on_primary};
+        border-radius: 4px;
     }}
 
     /* 当前文件标签 */

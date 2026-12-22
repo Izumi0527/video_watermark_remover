@@ -50,11 +50,11 @@ class OutputParametersTab:
         parent_widget.compression_slider = QSlider(Qt.Orientation.Horizontal)
         parent_widget.compression_slider.setMinimum(1)
         parent_widget.compression_slider.setMaximum(100)
-        parent_widget.compression_slider.setValue(85)
+        parent_widget.compression_slider.setValue(95)
         parent_widget.compression_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         parent_widget.compression_slider.setTickInterval(10)
 
-        parent_widget.compression_label = QLabel("85%")
+        parent_widget.compression_label = QLabel("95%")
         compression_layout.addRow("压缩质量:", parent_widget.compression_slider)
         compression_layout.addRow("当前质量:", parent_widget.compression_label)
 

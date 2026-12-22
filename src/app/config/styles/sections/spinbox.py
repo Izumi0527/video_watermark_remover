@@ -1,8 +1,12 @@
 """数值输入框样式片段。"""
 
+from .icons import get_chevron_icon_path
+
 
 def spinbox_styles(colors: dict) -> str:
     """QSpinBox / QDoubleSpinBox 样式。"""
+    up_arrow_path = get_chevron_icon_path(colors, direction="up")
+    down_arrow_path = get_chevron_icon_path(colors, direction="down")
     return f"""
     QSpinBox,
     QDoubleSpinBox {{
@@ -64,5 +68,19 @@ def spinbox_styles(colors: dict) -> str:
     QSpinBox::down-button:hover,
     QDoubleSpinBox::down-button:hover {{
         background-color: {colors['primary_light']};
+    }}
+
+    QSpinBox::up-arrow,
+    QDoubleSpinBox::up-arrow {{
+        image: url("{up_arrow_path}");
+        width: 10px;
+        height: 6px;
+    }}
+
+    QSpinBox::down-arrow,
+    QDoubleSpinBox::down-arrow {{
+        image: url("{down_arrow_path}");
+        width: 10px;
+        height: 6px;
     }}
     """

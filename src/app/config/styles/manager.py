@@ -86,9 +86,25 @@ class ModernStyleManager:
         palette.setColor(QPalette.ColorRole.Button, QColor(self.colors["surface"]))
         palette.setColor(QPalette.ColorRole.ButtonText, QColor(self.colors["text_primary"]))
         palette.setColor(QPalette.ColorRole.BrightText, QColor(self.colors["primary_light"]))
-        palette.setColor(QPalette.ColorRole.Link, QColor(self.colors["primary"]))
+        on_primary = self.colors.get("on_primary", "#FFFFFF")
+        disabled_text = QColor(self.colors["text_disabled"])
+        palette.setColor(
+            QPalette.ColorRole.Link, QColor(self.colors.get("accent_text", self.colors["primary"]))
+        )
         palette.setColor(QPalette.ColorRole.Highlight, QColor(self.colors["primary"]))
-        palette.setColor(QPalette.ColorRole.HighlightedText, QColor("white"))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(on_primary))
+        if hasattr(QPalette.ColorRole, "PlaceholderText"):
+            palette.setColor(
+                QPalette.ColorRole.PlaceholderText, QColor(self.colors["text_disabled"])
+            )
+        if hasattr(QPalette, "ColorGroup"):
+            palette.setColor(
+                QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText, disabled_text
+            )
+            palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, disabled_text)
+            palette.setColor(
+                QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, disabled_text
+            )
         app.setPalette(palette)
 
     def apply_style(self, window: Optional[Any] = None) -> None:
@@ -121,7 +137,7 @@ class ModernStyleManager:
             "total_colors": len(self.colors),
         }
 
-    def apply_to_widget(self, widget, style_type: Optional[str] = None) -> None:
+    def apply_to_widget(self, widget, style_type: Optional[str] = None) -> None:  # noqa: C901
         """根据类型为单个组件应用样式."""
         if style_type == "button":
             widget.setStyleSheet(self.style_factory.get_button_stylesheet())

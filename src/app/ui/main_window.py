@@ -69,7 +69,7 @@ class AIModelPreloader(QThread):
             if isinstance(e, OSError) and getattr(e, "winerror", None) == 1114:
                 error_msg += (
                     "\n可能原因：PyQt6/Qt 先加载了与 PyTorch 冲突的 DLL，导致 torch 初始化失败。"
-                    "\n建议：使用 main.py 或 scripts/vwr.ps1 启动（本项目已在入口预加载 torch），"
+                    "\n建议：使用 main.py 或 scripts/manage.ps1 启动（本项目已在入口预加载 torch），"
                     "或重启终端/电脑后再试。"
                 )
             self.logger.error(error_msg)
@@ -317,12 +317,12 @@ class MainWindow(QMainWindow):
                 self.restoreGeometry(geometry)
             else:
                 # 放宽最小尺寸限制，支持更多屏幕分辨率
-                self.setMinimumSize(1400, 900)
+                self.setMinimumSize(1080, 720)
                 # 增大默认窗口尺寸，适合高分辨率显示器
                 self.resize(1920, 1080)
         except Exception as e:
             self.logger.warning(f"Failed to restore window geometry: {e}")
-            self.setMinimumSize(1400, 900)
+            self.setMinimumSize(1080, 720)
             self.resize(1920, 1080)
 
     def _restore_ui_state(self):
@@ -420,7 +420,7 @@ class MainWindow(QMainWindow):
         """
         if event.type() == QEvent.Type.WindowStateChange:
             # 检查窗口是否最大化
-            is_maximized = self.windowState() == Qt.WindowState.WindowMaximized
+            is_maximized = bool(self.windowState() & Qt.WindowState.WindowMaximized)
             # 延迟 50ms 执行，确保窗口尺寸已更新完成
             QTimer.singleShot(50, lambda: self._apply_splitter_ratio(is_maximized))
             self.logger.debug(f"Window state changed: maximized={is_maximized}")

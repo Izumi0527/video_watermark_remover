@@ -15,13 +15,14 @@
 import logging
 from typing import Any, Dict, Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFrame,
     QLabel,
     QScrollArea,
     QSlider,
@@ -103,34 +104,77 @@ class AdvancedParametersWidget(QWidget):
         self._connect_signals()
         self._load_default_parameters()
 
-    def _init_ui(self):
-        """初始化界面"""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)  # 统一间距，与其他面板保持一致
-
-        # 创建滚动区域
+    def _wrap_tab_in_scroll_area(self, content_widget: QWidget) -> QScrollArea:
+        """为单个参数 Tab 包裹独立纵向滚动区域，保持顶部标签栏固定不动。"""
         scroll_area = QScrollArea()
+        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         scroll_area.setWidgetResizable(True)
-        scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll_area.setWidget(content_widget)
+        return scroll_area
 
-        # 创建标签页控件
+    def _install_wheel_guard(self) -> None:
+        """未获焦点的滑块/下拉框/数字框忽略滚轮事件，避免滚动面板时误改参数值。"""
+        wheel_controls = self.tab_widget.findChildren(
+            (QSlider, QComboBox, QSpinBox, QDoubleSpinBox)
+        )
+        for ctrl in wheel_controls:
+            ctrl.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            ctrl.installEventFilter(self)
+
+    def _find_owner_scroll_area(self, widget: QWidget) -> Optional[QScrollArea]:
+        """查找控件所属的当前 Tab QScrollArea。"""
+        parent = widget.parentWidget()
+        while parent is not None and parent is not self:
+            if isinstance(parent, QScrollArea):
+                return parent
+            parent = parent.parentWidget()
+        return None
+
+    def eventFilter(self, obj, event):
+        if (
+            event is not None
+            and event.type() == QEvent.Type.Wheel
+            and isinstance(obj, (QSlider, QComboBox, QSpinBox, QDoubleSpinBox))
+            and not obj.hasFocus()
+        ):
+            scroll_area = self._find_owner_scroll_area(obj)
+            if scroll_area is not None and scroll_area.viewport() is not None:
+                from PyQt6.QtWidgets import QApplication
+
+                QApplication.sendEvent(scroll_area.viewport(), event)
+            event.ignore()
+            return True
+        return super().eventFilter(obj, event)
+
+    def _init_ui(self):
+        """初始化界面：顶部 4 个标签标题固定，各 Tab 内容独立上下滚动。"""
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        # 直接将 tab_widget 放入主布局，不包裹外层 QScrollArea，确保 4 个 Tab 标题固定
         self.tab_widget = QTabWidget()
 
-        # 创建各个参数页面
         detection_tab = DetectionParametersTab.create_tab(self)
         inpainting_tab = InpaintingParametersTab.create_tab(self)
         performance_tab = PerformanceParametersTab.create_tab(self)
         output_tab = OutputParametersTab.create_tab(self)
 
-        # 添加到标签页
-        self.tab_widget.addTab(detection_tab, "检测参数")
-        self.tab_widget.addTab(inpainting_tab, "修复参数")
-        self.tab_widget.addTab(performance_tab, "性能参数")
-        self.tab_widget.addTab(output_tab, "输出参数")
+        self.tab_scroll_areas = {
+            "detection": self._wrap_tab_in_scroll_area(detection_tab),
+            "inpainting": self._wrap_tab_in_scroll_area(inpainting_tab),
+            "performance": self._wrap_tab_in_scroll_area(performance_tab),
+            "output": self._wrap_tab_in_scroll_area(output_tab),
+        }
 
-        scroll_area.setWidget(self.tab_widget)
-        layout.addWidget(scroll_area)
+        self.tab_widget.addTab(self.tab_scroll_areas["detection"], "检测参数")
+        self.tab_widget.addTab(self.tab_scroll_areas["inpainting"], "修复参数")
+        self.tab_widget.addTab(self.tab_scroll_areas["performance"], "性能参数")
+        self.tab_widget.addTab(self.tab_scroll_areas["output"], "输出参数")
+
+        layout.addWidget(self.tab_widget)
+        self._install_wheel_guard()
 
     def configure_panel_combo_box(
         self,
@@ -324,7 +368,7 @@ class AdvancedParametersWidget(QWidget):
                     self.output_format_combo.currentText() if self.output_format_combo else "保持原格式"
                 ),
                 "compression_quality": (
-                    self.compression_slider.value() if self.compression_slider else 85
+                    self.compression_slider.value() if self.compression_slider else 95
                 ),
                 "add_suffix": self.add_suffix_check.isChecked() if self.add_suffix_check else True,
                 "add_timestamp": (
@@ -354,7 +398,7 @@ class AdvancedParametersWidget(QWidget):
         return {
             # 检测参数
             "detection_sensitivity": (
-                (self.sensitivity_slider.value() / 100.0) if self.sensitivity_slider else 0.5
+                (self.sensitivity_slider.value() / 100.0) if self.sensitivity_slider else 0.25
             ),
             "detection_method": (
                 self.detection_method_combo.currentText() if self.detection_method_combo else ""
@@ -698,12 +742,12 @@ class AdvancedParametersWidget(QWidget):
         """重置为默认值"""
         advanced_defaults = AdvancedParamsSnapshot.defaults().to_ui_dict()
         default_params = {
-            "detection_sensitivity": 0.5,
+            "detection_sensitivity": 0.25,
             "detection_method": "YOLO v11x 深度学习auto (推荐)",
             "min_detection_area": 100,
-            "enable_blur_preprocess": True,
+            "enable_blur_preprocess": False,
             "enable_sharp_preprocess": False,
-            "enable_denoise_preprocess": True,
+            "enable_denoise_preprocess": False,
             "enable_mask_shrink": False,
             "mask_shrink_pixels": 1,
             "enable_mask_tracking": False,
@@ -712,8 +756,8 @@ class AdvancedParametersWidget(QWidget):
             "mask_tracking_motion_iou_threshold": 0.2,
             "mask_tracking_scene_shift_confirmation_frames": 1,
             "inpainting_method": "LaMa 深度学习修复（推荐）",
-            "inpainting_radius": 3,
-            "inpainting_quality": 3,
+            "inpainting_radius": 4,
+            "inpainting_quality": 4,
             "enable_smooth_postprocess": True,
             "enable_blend_postprocess": False,
             "enable_enhance_postprocess": False,
