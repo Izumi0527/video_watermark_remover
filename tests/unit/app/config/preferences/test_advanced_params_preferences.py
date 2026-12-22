@@ -73,7 +73,7 @@ def test_manager_ignores_legacy_processing_output_preferences() -> None:
     snapshot = manager.get_advanced_params_snapshot()
 
     assert snapshot.preserve_audio is True
-    assert snapshot.compression_quality == 85
+    assert snapshot.compression_quality == 95
 
 
 def test_manager_migrates_legacy_runtime_mode_flags_to_processing_mode() -> None:

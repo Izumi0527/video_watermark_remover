@@ -90,6 +90,18 @@ class PreferenceMemoryFS:
     def os_path_exists(self, path: str) -> bool:
         return self.exists(path)
 
+    def replace(self, src: str | Path, dst: str | Path) -> None:
+        src_key = self.normalize(src)
+        dst_key = self.normalize(dst)
+        if src_key not in self.files:
+            raise FileNotFoundError(src_key)
+        self.ensure_parent_dirs(dst)
+        self.files[dst_key] = self.files.pop(src_key)
+
+    def remove(self, path: str | Path) -> None:
+        key = self.normalize(path)
+        self.files.pop(key, None)
+
 
 @pytest.fixture(autouse=True)
 def preference_memory_fs(monkeypatch: pytest.MonkeyPatch) -> PreferenceMemoryFS:
@@ -112,6 +124,9 @@ def preference_memory_fs(monkeypatch: pytest.MonkeyPatch) -> PreferenceMemoryFS:
         raising=False,
     )
     monkeypatch.setattr(preferences_storage_module, "open", fs.open, raising=False)
+    monkeypatch.setattr(preferences_storage_module.os, "replace", fs.replace)
+    monkeypatch.setattr(preferences_storage_module.os, "remove", fs.remove)
+    monkeypatch.setattr(preferences_storage_module.os.path, "exists", fs.os_path_exists)
     monkeypatch.setattr(preferences_manager_module, "open", fs.open, raising=False)
     monkeypatch.setattr(preferences_validator_module.os.path, "exists", fs.os_path_exists)
     return fs

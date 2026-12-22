@@ -11,6 +11,7 @@
 """
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, TypeVar
 
@@ -234,11 +235,17 @@ class ConfigValidator:
 
         default = fallback if fallback is not None else rule.default
 
-        # 1. 类型转换
+        # 1. 类型转换（排除 bool 误过 int/float 校验，排除 NaN/Inf）
+        if rule.param_type in (int, float) and isinstance(value, bool):
+            self.logger.warning(f"[参数验证] {param_name}={value} 不能为布尔值，使用默认值 {default}")
+            return default
         try:
             converted = rule.param_type(value)
         except (TypeError, ValueError):
             self.logger.warning(f"[参数验证] {param_name}={value} 类型转换失败，使用默认值 {default}")
+            return default
+        if rule.param_type is float and not math.isfinite(converted):
+            self.logger.warning(f"[参数验证] {param_name}={value} 非有限浮点数，使用默认值 {default}")
             return default
 
         # 2. 枚举值验证

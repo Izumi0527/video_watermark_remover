@@ -257,7 +257,7 @@ class AIParamsBuilder:
         params = {}
 
         # 检测敏感度 → YOLO置信度阈值（带验证）
-        raw_sensitivity = advanced_params.get("detection_sensitivity", 0.5)
+        raw_sensitivity = advanced_params.get("detection_sensitivity", 0.25)
         params["conf_threshold"] = self._validator.validate("conf_threshold", raw_sensitivity)
 
         # 检测方法 → 设备选择（带验证）
@@ -270,9 +270,11 @@ class AIParamsBuilder:
         params["min_area_pixels"] = self._validator.validate("min_area_pixels", raw_min_area)
 
         # 预处理选项（布尔值，无需验证）
-        params["enable_blur_preprocess"] = advanced_params.get("enable_blur_preprocess", True)
+        params["enable_blur_preprocess"] = advanced_params.get("enable_blur_preprocess", False)
         params["enable_sharp_preprocess"] = advanced_params.get("enable_sharp_preprocess", False)
-        params["enable_denoise_preprocess"] = advanced_params.get("enable_denoise_preprocess", True)
+        params["enable_denoise_preprocess"] = advanced_params.get(
+            "enable_denoise_preprocess", False
+        )
 
         # P1：掩码优化（布尔值 / 简单边界约束）
         params["enable_mask_shrink"] = bool(advanced_params.get("enable_mask_shrink", False))
@@ -364,11 +366,11 @@ class AIParamsBuilder:
         )
 
         # 修复半径（带验证）
-        raw_radius = advanced_params.get("inpainting_radius", 3)
+        raw_radius = advanced_params.get("inpainting_radius", 4)
         params["inpaint_radius"] = self._validator.validate("inpaint_radius", raw_radius)
 
         # 修复质量等级（带验证）
-        raw_quality = advanced_params.get("inpainting_quality", 3)
+        raw_quality = advanced_params.get("inpainting_quality", 4)
         params["quality_level"] = self._validator.validate("quality_level", raw_quality)
 
         # GPU 修复开关（布尔值）：仅当用户选择了 GPU 深度学习 U-Net 时才启用。

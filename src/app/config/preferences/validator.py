@@ -1,6 +1,7 @@
 """偏好设置验证与工具函数."""
 
 import logging
+import math
 import os
 from typing import Any, Dict, List
 
@@ -85,7 +86,12 @@ class PreferencesValidator:
     def _validate_processing(self, key: str, value: Any) -> bool:
         """验证处理分类的偏好值."""
         if key == "detection_sensitivity":
-            return isinstance(value, (int, float)) and 0.0 <= float(value) <= 1.0
+            return (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(float(value))
+                and 0.0 <= float(value) <= 1.0
+            )
         if key == "auto_detect":
             return isinstance(value, bool)
         return True
@@ -93,11 +99,11 @@ class PreferencesValidator:
     def _validate_advanced(self, key: str, value: Any) -> bool:
         """验证高级分类的偏好值."""
         if key == "max_threads":
-            return isinstance(value, int)
+            return isinstance(value, int) and not isinstance(value, bool)
         if key == "cache_size_mb":
-            return isinstance(value, int) and value >= 0
+            return isinstance(value, int) and not isinstance(value, bool) and value >= 0
         if key == "auto_save_interval":
-            return isinstance(value, int) and value >= 0
+            return isinstance(value, int) and not isinstance(value, bool) and value >= 0
         return True
 
     def _validate_advanced_params(self, key: str, value: Any) -> bool:
@@ -109,16 +115,26 @@ class PreferencesValidator:
             return isinstance(value, bool)
 
         if key in _INT_MIN_ADVANCED_PARAM_RULES:
-            return isinstance(value, int) and value >= _INT_MIN_ADVANCED_PARAM_RULES[key]
+            return (
+                isinstance(value, int)
+                and not isinstance(value, bool)
+                and value >= _INT_MIN_ADVANCED_PARAM_RULES[key]
+            )
 
         if key in _INT_RANGE_ADVANCED_PARAM_RULES:
             min_value, max_value = _INT_RANGE_ADVANCED_PARAM_RULES[key]
-            return isinstance(value, int) and min_value <= value <= max_value
+            return (
+                isinstance(value, int)
+                and not isinstance(value, bool)
+                and min_value <= value <= max_value
+            )
 
         if key in _FLOAT_RANGE_ADVANCED_PARAM_RULES:
             min_float_value, max_float_value = _FLOAT_RANGE_ADVANCED_PARAM_RULES[key]
             return (
                 isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(float(value))
                 and min_float_value <= float(value) <= max_float_value
             )
 
@@ -154,7 +170,7 @@ class PreferencesValidator:
             if not isinstance(geometry, list) or len(geometry) != 4:
                 return False
             x, y, width, height = geometry
-            if not all(isinstance(val, int) for val in geometry):
+            if not all(isinstance(val, int) and not isinstance(val, bool) for val in geometry):
                 return False
             if width <= 0 or height <= 0:
                 return False

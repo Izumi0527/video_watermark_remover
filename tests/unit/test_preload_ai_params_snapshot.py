@@ -57,4 +57,4 @@ def test_build_preload_runtime_snapshot_exposes_resolved_runtime_performance() -
     assert payload["runtime_performance"]["requested_processing_mode"] == "auto"
     assert payload["runtime_performance"]["resolved_processing_mode"] == "single_process"
     assert payload["runtime_performance"]["worker_count"] == 1
-    assert payload["runtime_performance"]["gpu_memory_budget_mb"] == 2048
+    assert payload["runtime_performance"]["gpu_memory_budget_mb"] == 4096

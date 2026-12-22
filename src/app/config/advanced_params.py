@@ -482,15 +482,15 @@ class ResolvedPerformanceConfig:
             enable_multiprocess=enable_multiprocess,
             use_pipeline=use_pipeline,
             gpu_memory_budget_mb=_normalize_int(
-                normalized_ai_params.get("gpu_memory_mb", 2048),
-                2048,
+                normalized_ai_params.get("gpu_memory_mb", 4096),
+                4096,
                 256,
                 32768,
             ),
             enable_cache=_normalize_bool(normalized_ai_params.get("enable_cache"), True),
             cache_size_mb=_normalize_int(
-                normalized_ai_params.get("cache_size_mb", 512),
-                512,
+                normalized_ai_params.get("cache_size_mb", 1024),
+                1024,
                 64,
                 8192,
             ),
@@ -576,14 +576,14 @@ class AdvancedParamsSnapshot:
     processing_mode: str = "single_process"
     worker_count: int = 0
     enable_gpu: bool = True
-    gpu_memory_limit_mb: int = 2048
+    gpu_memory_limit_mb: int = 4096
     enable_cache: bool = True
-    cache_size_mb: int = 512
+    cache_size_mb: int = 1024
     batch_max_concurrent_files: int = 1
     batch_auto_retry_failed: bool = True
     batch_max_retry_count: int = 3
     output_format: str = "keep"
-    compression_quality: int = 85
+    compression_quality: int = 95
     add_suffix: bool = True
     add_timestamp: bool = False
     preserve_audio: bool = True

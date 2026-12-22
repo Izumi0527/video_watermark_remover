@@ -19,7 +19,7 @@ class PreferencesDefaults:
         },
         "processing": {
             "auto_detect": True,
-            "detection_sensitivity": 0.5,
+            "detection_sensitivity": 0.25,
             "default_inpainting_method": "auto",
         },
         "paths": {
@@ -30,7 +30,7 @@ class PreferencesDefaults:
         },
         "advanced": {
             "max_threads": 0,
-            "cache_size_mb": 512,
+            "cache_size_mb": 1024,
             "enable_gpu": True,
             "log_level": "INFO",
             "auto_save_interval": 300,

@@ -2,55 +2,16 @@ import configparser
 import logging
 import os
 from configparser import ConfigParser
+from pathlib import Path
 from typing import Any, Dict, MutableMapping, Optional, cast
 
 # 配置日志
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_FILENAME = "config.ini"
-# Could be in user's app data directory or alongside the executable
-# For simplicity during development, let's assume it's in a 'configs' subdir of the project root
-# Or, if packaged, it might be alongside the executable or in user app data.
-# This path needs to be determined robustly.
-# For now, let's assume a 'configs' directory relative to this script's location
-# (if run from project root)
-# or a more robust path finding mechanism.
-
-# A more robust way to find the project root or user config directory:
-# SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-# PROJECT_ROOT = os.path.dirname(SCRIPT_DIR) # This assumes config_manager.py is in app/
-# DEFAULT_CONFIG_DIR = os.path.join(PROJECT_ROOT, "configs")
-# DEFAULT_CONFIG_PATH = os.path.join(DEFAULT_CONFIG_DIR, DEFAULT_CONFIG_FILENAME)
-
-# For a packaged application, user-specific config is better:
-# try:
-#     # PySide6 / PyQt6
-#     from PySide6.QtCore import QStandardPaths
-#     APP_DATA_DIR = QStandardPaths.writableLocation(
-#         QStandardPaths.StandardLocation.AppConfigLocation
-#     )
-#     # APP_DATA_DIR will be like C:/Users/user/AppData/Local/YourAppName
-#     # You might need to set organizationName and applicationName for QApplication first.
-# except ImportError:
-# Fallback for non-Qt environments or if QStandardPaths is not yet usable
-APP_NAME = "VideoWatermarkRemover"  # Define your app name
-APP_AUTHOR = "YourOrg"  # Define your org name (optional, for path construction)
-
-try:
-    # Try to use platformdirs for a robust user config location
-    from platformdirs import user_config_dir
-
-    CONFIG_DIR = user_config_dir(APP_NAME, APP_AUTHOR)
-except ImportError:
-    # Fallback if platformdirs is not installed (though it should be a dependency if used)
-    USER_HOME = os.path.expanduser("~")
-    if os.name == "nt":  # Windows
-        CONFIG_DIR = os.path.join(USER_HOME, "AppData", "Local", APP_AUTHOR, APP_NAME)
-    elif os.name == "posix":  # Linux, macOS
-        CONFIG_DIR = os.path.join(USER_HOME, ".config", APP_NAME.lower())
-    else:
-        CONFIG_DIR = os.path.join(USER_HOME, f".{APP_NAME.lower()}")
-
+APP_NAME = "VideoWatermarkRemover"
+# 统一收拢到 ~/.video_watermark_remover/，与 PreferencesStorage(user_preferences.json) 同目录
+CONFIG_DIR = str(Path.home() / ".video_watermark_remover")
 DEFAULT_CONFIG_PATH = os.path.join(CONFIG_DIR, DEFAULT_CONFIG_FILENAME)
 
 
@@ -72,7 +33,7 @@ class ConfigManager:
             "auto_start_processing": "no",
             "gpu_acceleration": "auto",
             # Phase3 期望的键
-            "default_detection_sensitivity": "0.5",
+            "default_detection_sensitivity": "0.25",
             "default_inpainting_method": "auto",
         },
         "Logging": {
@@ -101,18 +62,22 @@ class ConfigManager:
             "conf_threshold": "0.25",
             "iou_threshold": "0.45",
             # 推理批大小
-            "batch_size": "8",
+            "batch_size": "16",
             # 是否自动下载缺失模型（yes/no）
             "auto_download_model": "yes",
+            # 双模型互补集成（主模型 yolo11x-watermark + 本地 corzent 副模型）
+            "enable_ensemble_detection": "yes",
+            "ensemble_conf_threshold": "0.20",
+            "ensemble_rescue_conf_threshold": "0.14",
             # 记录下载源（huggingface/github），便于排障与文档一致性
             "model_download_source": "huggingface",
             # 掩码生成（bbox→mask）微调参数：用于改善边界不准
-            "mask_padding_px": "4",
-            "mask_padding_ratio": "0.02",
-            "mask_padding_max": "24",
+            "mask_padding_px": "8",
+            "mask_padding_ratio": "0.04",
+            "mask_padding_max": "28",
             "mask_erode_iterations": "0",
             "mask_dilate_iterations": "0",
-            "mask_close_kernel": "5",
+            "mask_close_kernel": "7",
         },
     }
 
@@ -123,17 +88,44 @@ class ConfigManager:
     }
 
     @staticmethod
-    def get_config_path() -> str:
-        """Returns the determined config path."""
+    def _get_project_root() -> Optional[Path]:
+        """仅当源码上三级目录包含项目标记文件时视为本地开发根目录。"""
+        resolved = Path(__file__).resolve()
+        if len(resolved.parents) <= 3:
+            return None
+        candidate = resolved.parents[3]
+        if (candidate / "pyproject.toml").is_file() or (candidate / "config.ini.example").is_file():
+            return candidate
+        return None
+
+    @staticmethod
+    def get_local_config_path() -> Optional[Path]:
+        """返回本地开发项目根目录下的 config.ini 路径（非源码目录运行则返回 None）。"""
+        project_root = ConfigManager._get_project_root()
+        if project_root is None:
+            return None
+        return project_root / DEFAULT_CONFIG_FILENAME
+
+    @staticmethod
+    def get_user_config_path() -> str:
+        """返回统一用户配置目录下的 config.ini 路径（~/.video_watermark_remover/config.ini）。"""
         return DEFAULT_CONFIG_PATH
+
+    @staticmethod
+    def get_config_path() -> str:
+        """解析生效配置路径：本地开发根目录存在 config.ini 时优先读取，否则回退统一用户目录。"""
+        local_path = ConfigManager.get_local_config_path()
+        if local_path is not None and local_path.is_file():
+            return str(local_path)
+        return ConfigManager.get_user_config_path()
 
     @staticmethod
     def load_config(config_path: Optional[str] = None) -> ConfigParser:
         """
-        Loads configuration from the given path or the default path.
+        Loads configuration from the given path or the resolved config path.
         If the config file doesn't exist, it creates one with default values.
         """
-        path_to_load = config_path if config_path else DEFAULT_CONFIG_PATH
+        path_to_load = config_path if config_path else ConfigManager.get_config_path()
         config = configparser.ConfigParser()
 
         if not os.path.exists(path_to_load):
@@ -278,9 +270,9 @@ class ConfigManager:
     @staticmethod
     def save_config(config: ConfigParser, config_path: Optional[str] = None) -> bool:
         """
-        Saves the configuration object to the given path or the default path.
+        Saves the configuration object to the given path or the resolved config path.
         """
-        path_to_save = config_path if config_path else DEFAULT_CONFIG_PATH
+        path_to_save = config_path if config_path else ConfigManager.get_config_path()
         config_dir = os.path.dirname(path_to_save)
         if not os.path.exists(config_dir):
             try:

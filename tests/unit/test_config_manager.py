@@ -137,7 +137,48 @@ class TestConfigManager:
         # Assert
         assert isinstance(path, str)
         assert len(path) > 0
-        assert "VideoWatermarkRemover" in path or "video" in path.lower()
+        assert "YourOrg" not in path
+        assert path.endswith("config.ini")
+
+    def test_get_config_path_prefers_local_project_root_config_when_present(
+        self, tmp_path, monkeypatch
+    ):
+        """测试项目根目录存在 config.ini 时优先读取本地开发配置"""
+        local_cfg = tmp_path / "config.ini"
+        local_cfg.write_text("[YOLO]\nbatch_size = 24\n", encoding="utf-8")
+        user_cfg = tmp_path / "home" / ".video_watermark_remover" / "config.ini"
+
+        monkeypatch.setattr(ConfigManager, "get_local_config_path", staticmethod(lambda: local_cfg))
+        monkeypatch.setattr(
+            ConfigManager, "get_user_config_path", staticmethod(lambda: str(user_cfg))
+        )
+
+        assert Path(ConfigManager.get_config_path()) == local_cfg
+
+    def test_get_config_path_falls_back_to_unified_user_config_dir(self, tmp_path, monkeypatch):
+        """测试项目根目录不存在 config.ini 时回退到统一用户目录 ~/.video_watermark_remover"""
+        missing_local_cfg = tmp_path / "config.ini"
+        monkeypatch.setattr(
+            ConfigManager, "get_local_config_path", staticmethod(lambda: missing_local_cfg)
+        )
+
+        resolved = ConfigManager.get_config_path()
+        user_path = ConfigManager.get_user_config_path()
+
+        assert resolved == user_path
+        assert "YourOrg" not in resolved
+        assert Path(resolved).parent.name == ".video_watermark_remover"
+        assert Path(resolved).name == "config.ini"
+
+    def test_load_config_without_path_uses_resolved_config_path(self, tmp_path, monkeypatch):
+        """测试 load_config() 无参调用严格遵循 get_config_path() 优先规则"""
+        local_cfg = tmp_path / "config.ini"
+        local_cfg.write_text("[YOLO]\nbatch_size = 32\n", encoding="utf-8")
+
+        monkeypatch.setattr(ConfigManager, "get_config_path", staticmethod(lambda: str(local_cfg)))
+
+        loaded = ConfigManager.load_config()
+        assert loaded.getint("YOLO", "batch_size") == 32
 
 
 # Fixtures

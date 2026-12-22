@@ -25,8 +25,8 @@ def test_snapshot_exports_runtime_flags_and_batch_config() -> None:
     assert ai_params["enable_multiprocess"] is True
     assert ai_params["use_pipeline"] is True
     assert ai_params["num_processes"] == 4
-    assert ai_params["gpu_memory_mb"] == 2048
-    assert ai_params["cache_size_mb"] == 512
+    assert ai_params["gpu_memory_mb"] == 4096
+    assert ai_params["cache_size_mb"] == 1024
     assert ai_params["enable_cache"] is True
     assert batch_config["max_concurrent_files"] == 2
     assert batch_config["auto_retry_failed"] is True
