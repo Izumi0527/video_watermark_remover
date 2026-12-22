@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 # 智能视频水印去除工具的 Bash 交互式入口。
-# 目标是与 scripts/vwr.ps1 保持相同的用户可见菜单和主要工程任务。
+# 目标是与 scripts/manage.ps1 保持相同的用户可见菜单和主要工程任务。
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
@@ -21,22 +21,8 @@ FIX=0
 QUICK=0
 TEST_TYPE="all"
 COVERAGE=0
-PERFORMANCE=0
-REPORT=0
-FAIL_ON_LOW=0
-MIN_COVERAGE=80
-OPEN_REPORT=0
-ITERATIONS=3
-GPU_PROFILE=0
-MEMORY_PROFILE=0
-PERF_REPORT_PATH=""
 SKIP_TESTS=0
 CLEAN_SCOPE="all"
-SKIP_COVERAGE=0
-SKIP_PERFORMANCE=0
-TIMEOUT_MINUTES=30
-ARTIFACTS_DIR="logs/ci-artifacts"
-OUTPUT_FILE=""
 VWR_LOG_FILE=""
 UV_EXECUTABLE=""
 INSTALL_YOLO_MODEL=0
@@ -46,6 +32,31 @@ UPDATE_YOLO_CONFIG=1
 INSTALL_LAMA_TORCHSCRIPT_MODEL=0
 LAMA_FORCE_DOWNLOAD=0
 UPDATE_LAMA_CONFIG=1
+
+reset_execution_options() {
+  DEV=0
+  PYTHON_SELECTOR="3.12.10"
+  TORCH_BACKEND="auto"
+  DEFAULT_INDEX=""
+  DEFAULT_INDEX_BOUND=0
+  INDEX_STRATEGY="first-index"
+  AUTO_FIX=0
+  SKIP_CHECKS=0
+  CHECK="all"
+  FIX=0
+  QUICK=0
+  TEST_TYPE="all"
+  COVERAGE=0
+  SKIP_TESTS=0
+  CLEAN_SCOPE="all"
+  INSTALL_YOLO_MODEL=0
+  YOLO_MODEL=""
+  YOLO_FORCE_DOWNLOAD=0
+  UPDATE_YOLO_CONFIG=1
+  INSTALL_LAMA_TORCHSCRIPT_MODEL=0
+  LAMA_FORCE_DOWNLOAD=0
+  UPDATE_LAMA_CONFIG=1
+}
 
 if [[ -t 1 ]]; then
   COLOR_CYAN=$'\033[36m'
@@ -557,13 +568,13 @@ ensure_project_importable() {
     invoke_setup
     return 0
   fi
-  die "当前环境尚未完成项目安装，请运行 scripts/vwr.sh 并选择[环境初始化]"
+  die "当前环境尚未完成项目安装，请运行 scripts/manage.sh 并选择[环境初始化]"
 }
 
 assert_dev_tools() {
   local py
   py="$(venv_python 2>/dev/null || true)"
-  [[ -n "${py}" ]] || die "虚拟环境不存在，请运行 scripts/vwr.sh 并选择[环境初始化]，然后开启[安装开发依赖]"
+  [[ -n "${py}" ]] || die "虚拟环境不存在，请运行 scripts/manage.sh 并选择[环境初始化]，然后开启[安装开发依赖]"
   "${py}" -m pytest --version >/dev/null 2>&1 || die "未检测到 pytest（开发依赖），请重新执行环境初始化并开启[安装开发依赖]"
 }
 
@@ -573,7 +584,7 @@ test_key_packages() {
   py="$(venv_python)"
   if ! missing="$(test_python_distributions "${py}" PyQt6 opencv-python numpy Pillow torch ultralytics 2>/dev/null)"; then
     warn "缺失关键依赖：${missing}"
-    info "建议修复：重新运行 scripts/vwr.sh 并选择[环境初始化]"
+    info "建议修复：重新运行 scripts/manage.sh 并选择[环境初始化]"
     if [[ "${fix_if_missing}" == "1" ]]; then
       info "AutoFix：尝试自动安装 requirements.txt ..."
       invoke_uv_pip_install "requirements.txt"
@@ -628,19 +639,11 @@ PY
 )"
   if [[ -n "${config_path}" ]]; then
     printf '%s\n' "${config_path}"
+  elif [[ -f "${PROJECT_ROOT}/config.ini" ]]; then
+    printf '%s\n' "${PROJECT_ROOT}/config.ini"
   else
-    printf '%s\n' "${HOME}/.config/video-watermark-remover/config.ini"
+    printf '%s\n' "${HOME}/.video_watermark_remover/config.ini"
   fi
-}
-
-save_simple_json_report() {
-  local prefix="$1"
-  local json_payload="$2"
-  [[ "${REPORT}" == "1" ]] || return 0
-  mkdir -p logs
-  local path="logs/${prefix}_$(date '+%Y%m%d_%H%M%S').json"
-  printf '%s\n' "${json_payload}" > "${path}"
-  ok "报告已保存：${path}"
 }
 
 yolo_model_key_from_choice() {
@@ -779,23 +782,20 @@ PY
 
 show_help() {
   cat <<EOF
-智能视频水印去除工具 - 纯交互式 Bash 入口 (vwr.sh)
+智能视频水印去除工具 - 纯交互式 Bash 入口 (manage.sh)
 ============================================================
 
 用法：
-  bash scripts/vwr.sh
+  bash scripts/manage.sh
 
 菜单功能：
   1. 环境初始化：创建 .venv 并安装依赖
   2. 启动程序：环境检查后启动 main.py
   3. 代码质量检查：black / flake8 / mypy / bandit
-  4. 运行测试：pytest + 可选 PowerShell E2E 脚本
-  5. 覆盖率分析：pytest-cov
-  6. 性能测试：生成 JSON 报告
-  7. 打包构建：PyInstaller 输出 release/
-  8. 清理缓存与临时文件：basic / temp / all / deep
-  9. CI 模式：运行质量、单测与可选门禁
-  10. 模型安装：选择并下载 YOLO 检测模型或 LaMa 修复模型
+  4. 运行测试：pytest + 可选覆盖率 / PowerShell E2E 脚本
+  5. 打包构建：PyInstaller 输出 release/
+  6. 清理缓存与临时文件：basic / temp / all / deep
+  7. 模型安装：选择并下载 YOLO 检测模型或 LaMa 修复模型
 
 提示：
   Bash 版与 PowerShell 版保持纯交互模式，不支持旧式尾参命令。
@@ -815,16 +815,24 @@ show_interactive_menu_header() {
   2. 启动程序
   3. 代码质量检查
   4. 运行测试
-  5. 覆盖率分析
-  6. 性能测试
-  7. 打包构建
-  8. 清理缓存与临时文件
-  9. CI 模式
-  10. 模型安装
+  5. 打包构建
+  6. 清理缓存与临时文件
+  7. 模型安装
   H. 查看帮助
   0. 退出
 
 EOF
+}
+
+read_yolo_install_options() {
+  YOLO_MODEL="$(read_yolo_model_key)"
+  YOLO_FORCE_DOWNLOAD="$(read_yes_no "是否强制重新下载该 YOLO 模型" 0)"
+  UPDATE_YOLO_CONFIG="$(read_yes_no "是否同步写入应用配置 [YOLO].model_type" 1)"
+}
+
+read_lama_install_options() {
+  LAMA_FORCE_DOWNLOAD="$(read_yes_no "是否强制重新下载 big-lama.pt" 0)"
+  UPDATE_LAMA_CONFIG="$(read_yes_no "是否同步写入应用配置 [Models].lama_model_path" 1)"
 }
 
 invoke_interactive_setup() {
@@ -857,14 +865,11 @@ invoke_interactive_setup() {
   esac
   INSTALL_YOLO_MODEL="$(read_yes_no "是否安装 YOLO 模型" 0)"
   if [[ "${INSTALL_YOLO_MODEL}" == "1" ]]; then
-    YOLO_MODEL="$(read_yolo_model_key)"
-    YOLO_FORCE_DOWNLOAD="$(read_yes_no "是否强制重新下载该 YOLO 模型" 0)"
-    UPDATE_YOLO_CONFIG="$(read_yes_no "是否同步写入应用配置 [YOLO].model_type" 1)"
+    read_yolo_install_options
   fi
   INSTALL_LAMA_TORCHSCRIPT_MODEL="$(read_yes_no "是否安装 LaMa 修复模型 big-lama.pt" 0)"
   if [[ "${INSTALL_LAMA_TORCHSCRIPT_MODEL}" == "1" ]]; then
-    LAMA_FORCE_DOWNLOAD="$(read_yes_no "是否强制重新下载 big-lama.pt" 0)"
-    UPDATE_LAMA_CONFIG="$(read_yes_no "是否同步写入应用配置 [Models].lama_model_path" 1)"
+    read_lama_install_options
   fi
   invoke_setup
 }
@@ -885,50 +890,30 @@ invoke_interactive_quality() {
     4) CHECK="type" ;;
     *) CHECK="security" ;;
   esac
-  QUICK="$(read_yes_no "是否启用快速模式" 1)"
   FIX="$(read_yes_no "是否自动修复格式问题" 0)"
+  QUICK="$(read_yes_no "是否启用快速模式" 0)"
   invoke_quality
 }
 
 invoke_interactive_test() {
   local type_choice
-  type_choice="$(read_choice_value "测试类型：1.unit 2.integration 3.all 4.audio 5.preferences 6.e2e 7.quality" "1/2/3/4/5/6/7" "1")"
+  type_choice="$(read_choice_value "测试类型：1.unit 2.integration 3.all 4.audio 5.preferences 6.e2e" "1/2/3/4/5/6" "1")"
   case "${type_choice}" in
     1) TEST_TYPE="unit" ;;
     2) TEST_TYPE="integration" ;;
     3) TEST_TYPE="all" ;;
     4) TEST_TYPE="audio" ;;
     5) TEST_TYPE="preferences" ;;
-    6) TEST_TYPE="e2e" ;;
-    *) TEST_TYPE="quality" ;;
+    *) TEST_TYPE="e2e" ;;
   esac
   QUICK="$(read_yes_no "是否启用快速模式" 1)"
-  COVERAGE="$(read_yes_no "是否附带覆盖率" 0)"
-  PERFORMANCE="$(read_yes_no "是否附带性能测试" 0)"
-  REPORT="$(read_yes_no "是否保存 JSON 报告" 0)"
+  COVERAGE="$(read_yes_no "是否附带覆盖率分析" 0)"
   invoke_test
 }
 
-invoke_interactive_coverage() {
-  QUICK="$(read_yes_no "是否启用快速模式" 1)"
-  FAIL_ON_LOW="$(read_yes_no "是否启用最低覆盖率门禁" 0)"
-  MIN_COVERAGE="$(read_text_with_default "最低覆盖率" "80")"
-  OPEN_REPORT="$(read_yes_no "是否打开 HTML 报告" 0)"
-  invoke_coverage
-}
-
-invoke_interactive_perf() {
-  QUICK="$(read_yes_no "是否启用快速模式" 1)"
-  ITERATIONS="$(read_text_with_default "迭代次数" "3")"
-  GPU_PROFILE="$(read_yes_no "是否采集 GPU 信息" 1)"
-  MEMORY_PROFILE="$(read_yes_no "是否采集内存信息" 1)"
-  PERF_REPORT_PATH="$(read_text_with_default "报告路径（留空自动生成）" "")"
-  invoke_perf
-}
-
 invoke_interactive_build() {
-  QUICK="$(read_yes_no "是否启用快速模式" 1)"
   SKIP_TESTS="$(read_yes_no "是否跳过构建前测试" 0)"
+  QUICK="$(read_yes_no "是否启用快速模式" 0)"
   invoke_build
 }
 
@@ -944,30 +929,16 @@ invoke_interactive_clean() {
   invoke_clean "${CLEAN_SCOPE}" 0
 }
 
-invoke_interactive_ci() {
-  QUICK="$(read_yes_no "是否启用快速模式" 1)"
-  SKIP_COVERAGE="$(read_yes_no "是否跳过覆盖率" 0)"
-  SKIP_PERFORMANCE="$(read_yes_no "是否跳过性能测试" 1)"
-  MIN_COVERAGE="$(read_text_with_default "最低覆盖率" "80")"
-  TIMEOUT_MINUTES="$(read_text_with_default "超时分钟数" "30")"
-  ARTIFACTS_DIR="$(read_text_with_default "制品目录" "logs/ci-artifacts")"
-  OUTPUT_FILE="$(read_text_with_default "CI 结果文件（留空自动）" "")"
-  invoke_ci
-}
-
 invoke_interactive_model_install() {
   local target
   target="$(read_model_install_target)"
   case "${target}" in
     1)
-      YOLO_MODEL="$(read_yolo_model_key)"
-      YOLO_FORCE_DOWNLOAD="$(read_yes_no "是否强制重新下载该 YOLO 模型" 0)"
-      UPDATE_YOLO_CONFIG="$(read_yes_no "是否同步写入应用配置 [YOLO].model_type" 1)"
+      read_yolo_install_options
       invoke_yolo_model_install "${YOLO_MODEL}" "${YOLO_FORCE_DOWNLOAD}" "${UPDATE_YOLO_CONFIG}"
       ;;
     2)
-      LAMA_FORCE_DOWNLOAD="$(read_yes_no "是否强制重新下载 big-lama.pt" 0)"
-      UPDATE_LAMA_CONFIG="$(read_yes_no "是否同步写入应用配置 [Models].lama_model_path" 1)"
+      read_lama_install_options
       invoke_lama_torchscript_model_install "${LAMA_FORCE_DOWNLOAD}" "${UPDATE_LAMA_CONFIG}"
       ;;
     *)
@@ -1013,7 +984,7 @@ invoke_setup() {
   py="$(venv_python)"
   ok "Python：$("${py}" --version 2>&1)"
   ok "导入验证：${app_path}"
-  ok "完成：可重新运行 bash scripts/vwr.sh，并在菜单中选择[启动程序]"
+  ok "完成：可重新运行 bash scripts/manage.sh，并在菜单中选择[启动程序]"
 }
 
 invoke_run() {
@@ -1028,7 +999,7 @@ invoke_run() {
       warn "虚拟环境不存在，AutoFix 将执行 setup"
       invoke_setup
     else
-      die "虚拟环境不存在，请运行 bash scripts/vwr.sh 并选择[环境初始化]"
+      die "虚拟环境不存在，请运行 bash scripts/manage.sh 并选择[环境初始化]"
     fi
   fi
 
@@ -1185,9 +1156,6 @@ invoke_test() {
       [[ "${code}" == "5" ]] && { warn "未收集到任何集成测试（pytest 退出码 5）"; code=0; }
       exit_code="${code}"
       ;;
-    quality)
-      invoke_quality
-      ;;
     all)
       local args=("tests" "-v")
       [[ "${QUICK}" == "1" ]] && args+=("-m" "not slow")
@@ -1227,13 +1195,6 @@ invoke_test() {
   if [[ "${COVERAGE}" == "1" ]]; then
     invoke_coverage || exit_code=1
   fi
-  if [[ "${PERFORMANCE}" == "1" ]]; then
-    invoke_perf || exit_code=1
-  fi
-
-  if [[ "${REPORT}" == "1" ]]; then
-    save_simple_json_report "test_report" "{\"command\":\"test\",\"type\":\"${TEST_TYPE}\",\"exitCode\":${exit_code}}"
-  fi
 
   [[ "${exit_code}" == "0" ]] || die "测试失败（退出码：${exit_code}）"
   ok "测试完成"
@@ -1252,112 +1213,18 @@ invoke_coverage() {
     "--cov-report=html:logs/htmlcov"
   )
   [[ "${QUICK}" == "1" ]] && args+=("-m" "not slow" "-x")
-  [[ "${FAIL_ON_LOW}" == "1" ]] && args+=("--cov-fail-under=${MIN_COVERAGE}")
 
   local exit_code=0
   invoke_pytest "${args[@]}" || exit_code=$?
   if [[ "${exit_code}" != "0" ]]; then
-    [[ "${FAIL_ON_LOW}" == "1" ]] && die "覆盖率未达标或测试失败（退出码：${exit_code}）"
     warn "覆盖率测试存在失败（退出码：${exit_code}），但已尝试生成报告"
   fi
 
   if [[ -f "logs/htmlcov/index.html" ]]; then
     ok "覆盖率报告：${PROJECT_ROOT}/logs/htmlcov/index.html"
-    if [[ "${OPEN_REPORT}" == "1" ]]; then
-      if command_exists xdg-open; then xdg-open "logs/htmlcov/index.html" >/dev/null 2>&1 || true; fi
-      if command_exists open; then open "logs/htmlcov/index.html" >/dev/null 2>&1 || true; fi
-    fi
   else
     warn "未找到 HTML 覆盖率报告（可能未安装 pytest-cov 或运行失败）"
   fi
-}
-
-invoke_perf() {
-  section "性能基准测试 (perf)"
-  local py report_path quick_flag gpu_flag mem_flag
-  py="$(venv_python 2>/dev/null || true)"
-  [[ -n "${py}" ]] || die "虚拟环境不存在，请运行 scripts/vwr.sh 并选择[环境初始化]"
-  mkdir -p logs
-  report_path="${PERF_REPORT_PATH}"
-  [[ -z "${report_path}" ]] && report_path="logs/performance_report_$(date '+%Y%m%d_%H%M%S').json"
-  quick_flag="$([[ "${QUICK}" == "1" ]] && printf '1' || printf '0')"
-  gpu_flag="$([[ "${GPU_PROFILE}" == "1" ]] && printf '1' || printf '0')"
-  mem_flag="$([[ "${MEMORY_PROFILE}" == "1" ]] && printf '1' || printf '0')"
-  info "生成报告：${report_path}"
-  "${py}" - "${report_path}" "${ITERATIONS}" "${quick_flag}" "${gpu_flag}" "${mem_flag}" <<'PY'
-import json
-import platform
-import sys
-import time
-from pathlib import Path
-
-def cpu_task(n: int) -> int:
-    total = 0
-    for i in range(n):
-        total += (i * i) % 97
-    return total
-
-report_path = Path(sys.argv[1])
-iterations = int(sys.argv[2])
-quick = sys.argv[3] == "1"
-gpu_profile = sys.argv[4] == "1"
-memory_profile = sys.argv[5] == "1"
-report_path.parent.mkdir(parents=True, exist_ok=True)
-start = time.time()
-data = {
-    "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-    "params": {"iterations": iterations, "quick": quick, "gpu_profile": gpu_profile, "memory_profile": memory_profile},
-    "system": {"python": sys.version, "platform": platform.platform()},
-    "benchmarks": {},
-    "gpu": {},
-    "memory": {},
-}
-try:
-    import psutil
-    vm = psutil.virtual_memory()
-    data["system"].update({
-        "cpu_count_logical": psutil.cpu_count(logical=True),
-        "cpu_count_physical": psutil.cpu_count(logical=False),
-        "memory_total": vm.total,
-        "memory_available": vm.available,
-    })
-except Exception as exc:
-    data["system"]["psutil_error"] = str(exc)
-n = 600_000 if quick else 2_000_000
-durations = []
-for _ in range(max(1, iterations)):
-    t0 = time.time()
-    cpu_task(n)
-    durations.append(time.time() - t0)
-data["benchmarks"]["cpu_task"] = {
-    "n": n,
-    "iterations": len(durations),
-    "avg_seconds": sum(durations) / len(durations),
-    "min_seconds": min(durations),
-    "max_seconds": max(durations),
-}
-if gpu_profile:
-    try:
-        import torch
-        data["gpu"]["torch_version"] = getattr(torch, "__version__", None)
-        data["gpu"]["cuda_available"] = bool(torch.cuda.is_available())
-        if torch.cuda.is_available():
-            data["gpu"]["device_count"] = int(torch.cuda.device_count())
-            data["gpu"]["device_name"] = torch.cuda.get_device_name(0)
-    except Exception as exc:
-        data["gpu"]["error"] = str(exc)
-if memory_profile:
-    try:
-        import os
-        import psutil
-        data["memory"]["rss"] = int(psutil.Process(os.getpid()).memory_info().rss)
-    except Exception as exc:
-        data["memory"]["error"] = str(exc)
-data["duration_seconds"] = time.time() - start
-report_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-print(str(report_path))
-PY
-  ok "性能报告已生成"
 }
 
 pyinstaller_add_data_sep() {
@@ -1371,7 +1238,7 @@ invoke_build() {
   section "构建发布 (build)"
   local py sep icon_path
   py="$(venv_python 2>/dev/null || true)"
-  [[ -n "${py}" ]] || die "虚拟环境不存在，请运行 scripts/vwr.sh 并选择[环境初始化]，然后开启[安装开发依赖]"
+  [[ -n "${py}" ]] || die "虚拟环境不存在，请运行 scripts/manage.sh 并选择[环境初始化]，然后开启[安装开发依赖]"
   ensure_project_importable 0
   ensure_uv
 
@@ -1489,101 +1356,20 @@ invoke_clean() {
   ok "清理完成，共处理 ${removed} 项"
 }
 
-invoke_ci() {
-  initialize_log
-  section "CI 模式 (ci)"
-  mkdir -p "${ARTIFACTS_DIR}"
-  local deadline=$((SECONDS + TIMEOUT_MINUTES * 60))
-  local overall_ok=0
-  local steps_json="[]"
-  local host_py
-  host_py="$(host_python || true)"
-  [[ -n "${host_py}" ]] || die "未找到 python/python3，无法写入 CI JSON 报告"
-
-  add_step_result() {
-    local name="$1"
-    local passed="$2"
-    local details="${3:-}"
-    steps_json="$("${host_py}" - "${steps_json}" "${name}" "${passed}" "${details}" <<'PY'
-import json
-import sys
-steps = json.loads(sys.argv[1])
-steps.append({"name": sys.argv[2], "passed": sys.argv[3] == "1", "details": sys.argv[4]})
-print(json.dumps(steps, ensure_ascii=False))
-PY
-)"
-  }
-
-  if (( SECONDS > deadline )); then die "CI 超时"; fi
-  if ( invoke_quality ); then add_step_result "quality" 1; else overall_ok=1; add_step_result "quality" 0 "quality failed"; fi
-
-  if (( SECONDS > deadline )); then die "CI 超时"; fi
-  TEST_TYPE="unit"
-  COVERAGE=0
-  PERFORMANCE=0
-  if ( invoke_test ); then add_step_result "unit" 1; else overall_ok=1; add_step_result "unit" 0 "unit failed"; fi
-
-  if [[ "${SKIP_COVERAGE}" != "1" ]]; then
-    if (( SECONDS > deadline )); then die "CI 超时"; fi
-    local old_fail="${FAIL_ON_LOW}"
-    FAIL_ON_LOW=1
-    if ( invoke_coverage ); then add_step_result "coverage" 1; else overall_ok=1; add_step_result "coverage" 0 "coverage failed"; fi
-    FAIL_ON_LOW="${old_fail}"
-  else
-    add_step_result "coverage" 1 "skipped"
-  fi
-
-  if [[ "${SKIP_PERFORMANCE}" != "1" ]]; then
-    if (( SECONDS > deadline )); then die "CI 超时"; fi
-    if ( invoke_perf ); then add_step_result "perf" 1; else overall_ok=1; add_step_result "perf" 0 "perf failed"; fi
-  else
-    add_step_result "perf" 1 "skipped"
-  fi
-
-  local out="${OUTPUT_FILE}"
-  [[ -z "${out}" ]] && out="${ARTIFACTS_DIR}/ci-results.json"
-  mkdir -p "$(dirname "${out}")"
-  "${host_py}" - "${out}" "${overall_ok}" "${steps_json}" "${QUICK}" "${SKIP_COVERAGE}" "${SKIP_PERFORMANCE}" "${MIN_COVERAGE}" <<'PY'
-import json
-import sys
-from datetime import datetime
-out, overall, steps, quick, skip_coverage, skip_performance, min_coverage = sys.argv[1:8]
-payload = {
-    "timestamp": datetime.now().isoformat(),
-    "success": overall == "0",
-    "steps": json.loads(steps),
-    "params": {
-        "quick": quick == "1",
-        "skipCoverage": skip_coverage == "1",
-        "skipPerformance": skip_performance == "1",
-        "minCoverage": int(min_coverage),
-    },
-}
-open(out, "w", encoding="utf-8").write(json.dumps(payload, ensure_ascii=False, indent=2))
-PY
-  ok "CI 结果已写入：${out}"
-  if [[ -d logs && "${ARTIFACTS_DIR}" != logs && "${ARTIFACTS_DIR}" != logs/* ]]; then
-    cp -R logs "${ARTIFACTS_DIR}/" 2>/dev/null || true
-  fi
-  [[ "${overall_ok}" == "0" ]] || die "CI 未通过"
-}
-
 start_interactive_menu() {
   while true; do
+    reset_execution_options
     show_interactive_menu_header
     local choice
-    choice="$(read_choice_value "请选择操作" "1/2/3/4/5/6/7/8/9/10/H/0" "")"
+    choice="$(read_choice_value "请选择操作" "1/2/3/4/5/6/7/H/0" "")"
     case "$(printf '%s' "${choice}" | tr '[:lower:]' '[:upper:]')" in
       1) invoke_interactive_setup ;;
       2) invoke_interactive_run ;;
       3) invoke_interactive_quality ;;
       4) invoke_interactive_test ;;
-      5) invoke_interactive_coverage ;;
-      6) invoke_interactive_perf ;;
-      7) invoke_interactive_build ;;
-      8) invoke_interactive_clean ;;
-      9) invoke_interactive_ci ;;
-      10) invoke_interactive_model_install ;;
+      5) invoke_interactive_build ;;
+      6) invoke_interactive_clean ;;
+      7) invoke_interactive_model_install ;;
       H) show_help ;;
       0) info "已退出交互式菜单"; return 0 ;;
     esac
@@ -1591,7 +1377,7 @@ start_interactive_menu() {
 }
 
 if [[ "$#" -gt 0 ]]; then
-  warn "当前脚本是纯交互模式，请直接运行：bash scripts/vwr.sh"
+  warn "当前脚本是纯交互模式，请直接运行：bash scripts/manage.sh"
   warn "不再支持旧式尾参命令：help/setup/run/test/quality/coverage/perf/build/clean/ci"
   exit 1
 fi

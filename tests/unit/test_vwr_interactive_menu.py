@@ -17,7 +17,7 @@ def _find_pwsh() -> str:
         executable = shutil.which(candidate)
         if executable:
             return executable
-    pytest.skip("未找到 PowerShell 可执行文件，跳过 vwr.ps1 交互式测试")
+    pytest.skip("未找到 PowerShell 可执行文件，跳过 manage.ps1 交互式测试")
 
 
 def _strip_dispatch_block(content: str) -> str:
@@ -26,7 +26,7 @@ def _strip_dispatch_block(content: str) -> str:
         re.MULTILINE,
     )
     stripped, count = pattern.subn("\n", content)
-    assert count == 1, "未能从 scripts/vwr.ps1 中移除结尾入口块"
+    assert count == 1, "未能从 scripts/manage.ps1 中移除结尾入口块"
     return stripped
 
 
@@ -53,9 +53,9 @@ def _run_powershell_harness(tmp_path: Path, harness: str) -> dict:
     scripts_dir = project_root / "scripts"
     scripts_dir.mkdir(parents=True, exist_ok=True)
 
-    original_script = Path("scripts/vwr.ps1").read_text(encoding="utf-8-sig")
+    original_script = Path("scripts/manage.ps1").read_text(encoding="utf-8-sig")
     stripped_script = _strip_dispatch_block(original_script)
-    test_script = scripts_dir / "vwr.ps1"
+    test_script = scripts_dir / "manage.ps1"
     test_script.write_text(
         stripped_script + "\n\n" + textwrap.dedent(harness).strip() + "\n",
         encoding="utf-8-sig",
@@ -89,7 +89,7 @@ def _run_script_with_input(*args: str, user_input: str = "") -> subprocess.Compl
             "-ExecutionPolicy",
             "Bypass",
             "-File",
-            "scripts/vwr.ps1",
+            "scripts/manage.ps1",
             *args,
         ],
         text=True,
@@ -107,8 +107,10 @@ def test_vwr_without_args_enters_interactive_menu() -> None:
     assert completed.returncode == 0, completed.stderr
     assert "交互式菜单" in completed.stdout
     assert "1. 环境初始化" in completed.stdout
-    assert "8. 清理缓存与临时文件" in completed.stdout
-    assert "10. 模型安装" in completed.stdout
+    assert "6. 清理缓存与临时文件" in completed.stdout
+    assert "7. 模型安装" in completed.stdout
+    assert "性能测试" not in completed.stdout
+    assert "CI 模式" not in completed.stdout
 
 
 def test_vwr_rejects_legacy_tail_commands() -> None:
@@ -123,7 +125,7 @@ def test_start_interactive_menu_dispatches_test_unit_quick(tmp_path: Path) -> No
     result = _run_powershell_harness(
         tmp_path,
         """
-        $script:MockAnswers = @("4", "1", "Y", "N", "N", "N", "0")
+        $script:MockAnswers = @("4", "1", "Y", "N", "0")
         $script:Calls = @()
 
         function global:Read-Host {
@@ -148,8 +150,6 @@ def test_start_interactive_menu_dispatches_test_unit_quick(tmp_path: Path) -> No
                 Arg1 = $script:Arg1
                 Quick = [bool]$script:Quick
                 Coverage = [bool]$script:Coverage
-                Performance = [bool]$script:Performance
-                Report = [bool]$script:Report
             }
         }
 
@@ -164,8 +164,6 @@ def test_start_interactive_menu_dispatches_test_unit_quick(tmp_path: Path) -> No
             "Arg1": "unit",
             "Quick": True,
             "Coverage": False,
-            "Performance": False,
-            "Report": False,
         }
     ]
 
@@ -174,7 +172,7 @@ def test_start_interactive_menu_dispatches_yolo_model_install(tmp_path: Path) ->
     result = _run_powershell_harness(
         tmp_path,
         """
-        $script:MockAnswers = @("10", "1", "2", "Y", "Y", "0")
+        $script:MockAnswers = @("7", "1", "2", "Y", "Y", "0")
         $script:Calls = @()
 
         function global:Read-Host {
@@ -227,7 +225,7 @@ def test_start_interactive_menu_dispatches_lama_model_install(tmp_path: Path) ->
     result = _run_powershell_harness(
         tmp_path,
         """
-        $script:MockAnswers = @("10", "2", "Y", "Y", "0")
+        $script:MockAnswers = @("7", "2", "Y", "Y", "0")
         $script:Calls = @()
 
         function global:Read-Host {

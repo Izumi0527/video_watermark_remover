@@ -97,7 +97,7 @@ Write-Host "模式: $(if($Quick){'快速'}else{'完整'}) | 详细输出: $(if($
 Write-Host ("=" * 60) -ForegroundColor $Colors.Info
 
 if (-not (Test-Path ".venv")) {
-    Write-Host "❌ 虚拟环境不存在，请先运行: .\scripts\vwr.ps1 setup -Dev" -ForegroundColor $Colors.Error
+    Write-Host "❌ 虚拟环境不存在，请先运行: .\scripts\manage.ps1 setup -Dev" -ForegroundColor $Colors.Error
     exit 1
 }
 
@@ -520,7 +520,7 @@ if (Test-Path $WorkspaceTempRoot) {
 }
 
 Write-Host ""
-Write-Host "📋 端到端测试完成。运行完整测试套件: .\scripts\vwr.ps1 test all" -ForegroundColor $Colors.Info
+Write-Host "📋 端到端测试完成。运行完整测试套件: .\scripts\manage.ps1 test all" -ForegroundColor $Colors.Info
 
 if ($TestResults.Failed -gt 0) {
     exit 1

@@ -37,7 +37,7 @@ def _find_bash() -> str:
         if completed.returncode == 0:
             return candidate
 
-    pytest.skip("未找到可用 Bash，跳过 vwr.sh 交互式测试")
+    pytest.skip("未找到可用 Bash，跳过 manage.sh 交互式测试")
 
 
 def _run_bash_script(*args: str, user_input: str = "") -> subprocess.CompletedProcess[str]:
@@ -46,7 +46,7 @@ def _run_bash_script(*args: str, user_input: str = "") -> subprocess.CompletedPr
             _find_bash(),
             "--noprofile",
             "--norc",
-            "scripts/vwr.sh",
+            "scripts/manage.sh",
             *args,
         ],
         text=True,
@@ -64,7 +64,7 @@ def _strip_bash_dispatch_block(content: str) -> str:
         re.MULTILINE,
     )
     stripped, count = pattern.subn("\n", content)
-    assert count == 1, "未能从 scripts/vwr.sh 中移除结尾入口块"
+    assert count == 1, "未能从 scripts/manage.sh 中移除结尾入口块"
     return stripped
 
 
@@ -86,9 +86,9 @@ def _run_bash_harness(harness: str) -> subprocess.CompletedProcess[str]:
         scripts_dir = project_root / "scripts"
         scripts_dir.mkdir(parents=True, exist_ok=True)
 
-        original_script = Path("scripts/vwr.sh").read_text(encoding="utf-8")
+        original_script = Path("scripts/manage.sh").read_text(encoding="utf-8")
         stripped_script = _strip_bash_dispatch_block(original_script)
-        test_script = scripts_dir / "vwr.sh"
+        test_script = scripts_dir / "manage.sh"
         test_script.write_text(
             stripped_script + "\n\n" + textwrap.dedent(harness).strip() + "\n",
             encoding="utf-8",
@@ -100,7 +100,7 @@ def _run_bash_harness(harness: str) -> subprocess.CompletedProcess[str]:
             text=True,
             encoding="utf-8",
             errors="replace",
-            input="10\n2\nY\nY\n0\n",
+            input="7\n2\nY\nY\n0\n",
             capture_output=True,
             check=False,
         )
@@ -108,7 +108,7 @@ def _run_bash_harness(harness: str) -> subprocess.CompletedProcess[str]:
 
 def test_vwr_sh_has_valid_bash_syntax() -> None:
     completed = subprocess.run(
-        [_find_bash(), "--noprofile", "--norc", "-n", "scripts/vwr.sh"],
+        [_find_bash(), "--noprofile", "--norc", "-n", "scripts/manage.sh"],
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -125,8 +125,10 @@ def test_vwr_sh_without_args_enters_interactive_menu() -> None:
     assert completed.returncode == 0, completed.stderr
     assert "交互式菜单" in completed.stdout
     assert "1. 环境初始化" in completed.stdout
-    assert "8. 清理缓存与临时文件" in completed.stdout
-    assert "10. 模型安装" in completed.stdout
+    assert "6. 清理缓存与临时文件" in completed.stdout
+    assert "7. 模型安装" in completed.stdout
+    assert "性能测试" not in completed.stdout
+    assert "CI 模式" not in completed.stdout
 
 
 def test_vwr_sh_menu_help_mentions_lama_torchscript_download_link() -> None:

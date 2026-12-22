@@ -110,14 +110,14 @@ batch_size = 1-4       # CPU或低端GPU
 
 ### 脚本交互安装（推荐）
 
-运行统一脚本入口，在菜单中选择 `10. 模型安装`：
+运行统一脚本入口，在菜单中选择 `7. 模型安装`：
 
 ```powershell
-.\scripts\vwr.ps1
+.\scripts\manage.ps1
 ```
 
 ```bash
-bash scripts/vwr.sh
+bash scripts/manage.sh
 ```
 
 脚本支持两类模型安装：

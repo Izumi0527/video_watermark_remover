@@ -26,12 +26,12 @@
    ```
 3. 运行端到端脚本：
    ```powershell
-   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\vwr.ps1" test e2e
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\manage.ps1" test e2e
    ```
 4. 使用统一脚本入口：
    ```powershell
-   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\vwr.ps1" test unit -Quick
-   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\vwr.ps1" test integration -Quick
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\manage.ps1" test unit -Quick
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\manage.ps1" test integration -Quick
    ```
 
 ## 常用定向命令

@@ -4,10 +4,10 @@
 # ============================================================
 # 目标：
 # - 将 scripts/ 目录脚本整合为单一交互式入口，降低维护成本
-# - 通过菜单提供 setup/run/test/quality/coverage/perf/build/clean/ci 等常用操作
+# - 通过菜单提供 setup/run/quality/test/build/clean/model 等常用操作
 #
 # 用法：
-#   直接运行：.\scripts\vwr.ps1
+#   直接运行：.\scripts\manage.ps1
 #   在菜单中选择：环境初始化 / 启动程序 / 运行测试 / 清理缓存与临时文件
 # ============================================================
 
@@ -25,7 +25,6 @@ Set-Location $ProjectRoot
 
 $Global:VwrLogFile = $null
 $script:Arg1 = ""
-$script:Arg2 = ""
 $script:Quick = $false
 $script:Dev = $false
 $script:Python = "3.12.10"
@@ -37,22 +36,7 @@ $script:SkipChecks = $false
 $script:Fix = $false
 $script:Check = "all"
 $script:Coverage = $false
-$script:Performance = $false
-$script:Report = $false
-$script:MinCoverage = 80.0
-$script:FailOnLow = $false
-$script:OpenReport = $false
-$script:Iterations = 5
-$script:MemoryProfile = $false
-$script:GPUProfile = $false
-$script:PerfReportPath = ""
 $script:SkipTests = $false
-$script:Force = $false
-$script:SkipPerformance = $false
-$script:SkipCoverage = $false
-$script:OutputFile = ""
-$script:ArtifactsDir = "ci-artifacts"
-$script:TimeoutMinutes = 30
 $script:CleanScope = "all"
 $script:DefaultIndexIsBound = $false
 $script:UvExecutablePath = $null
@@ -66,7 +50,6 @@ $script:UpdateLamaConfig = $true
 
 function Reset-ExecutionOptions {
     $script:Arg1 = ""
-    $script:Arg2 = ""
     $script:Quick = $false
     $script:Dev = $false
     $script:Python = "3.12.10"
@@ -78,24 +61,8 @@ function Reset-ExecutionOptions {
     $script:Fix = $false
     $script:Check = "all"
     $script:Coverage = $false
-    $script:Performance = $false
-    $script:Report = $false
-    $script:MinCoverage = 80.0
-    $script:FailOnLow = $false
-    $script:OpenReport = $false
-    $script:Iterations = 5
-    $script:MemoryProfile = $false
-    $script:GPUProfile = $false
-    $script:PerfReportPath = ""
     $script:SkipTests = $false
-    $script:Force = $false
-    $script:SkipPerformance = $false
-    $script:SkipCoverage = $false
-    $script:OutputFile = ""
-    $script:ArtifactsDir = "ci-artifacts"
-    $script:TimeoutMinutes = 30
     $script:CleanScope = "all"
-    $script:DefaultIndex = ""
     $script:DefaultIndexIsBound = $false
     $script:InstallYoloModel = $false
     $script:YoloModel = ""
@@ -281,7 +248,7 @@ function Resolve-UvDefaultIndex {
         }
     }
 
-    # 中国环境下默认使用镜像，以提升 uv/pip 的下载速度（可通过 -DefaultIndex 或 env:UV_DEFAULT_INDEX 覆盖）
+    # 中国环境下默认使用镜像，以提升 uv/pip 的下载速度（可通过菜单索引源或 env:UV_DEFAULT_INDEX 覆盖）
     if (Test-IsChinaLikeEnv) {
         return "https://pypi.tuna.tsinghua.edu.cn/simple"
     }
@@ -874,11 +841,9 @@ function Ensure-Venv {
             } catch {
                 # ignore
             }
-            if (-not $Force) {
-                $ans = Read-Host "是否继续重建 .venv？(y/N)"
-                if ($ans -ne "y" -and $ans -ne "Y") {
-                    throw "已取消重建 .venv。你可以删除 .venv 后重试，或添加 -Force 跳过确认。"
-                }
+            $ans = Read-Host "是否继续重建 .venv？(y/N)"
+            if ($ans -ne "y" -and $ans -ne "Y") {
+                throw "已取消重建 .venv。你可以删除 .venv 后重试。"
             }
 
             Ensure-Uv
@@ -899,7 +864,7 @@ function Ensure-Venv {
         }
 
         Write-Ok "虚拟环境已存在：.venv (Python $currentVer)"
-        Write-Warn "已忽略 -Python '$PythonSelector' 的版本校验（非版本号选择器）。如需切换解释器，请先删除 .venv 后重建。"
+        Write-Warn "已忽略 Python 版本 '$PythonSelector' 的校验（非版本号选择器）。如需切换解释器，请先删除 .venv 后重建。"
         return
     }
 
@@ -940,7 +905,7 @@ function Invoke-UvPipInstall {
 
     $venv = Get-VenvInfo
     if (-not (Test-Path $venv.Python)) {
-        throw "虚拟环境不存在，请直接运行：.\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]。"
+        throw "虚拟环境不存在，请直接运行：.\\scripts\\manage.ps1，并在菜单中选择[环境初始化]。"
     }
 
     if (-not (Test-Path $RequirementsFile)) {
@@ -954,7 +919,7 @@ function Invoke-UvPipInstall {
     $effectiveDefaultIndex = Resolve-UvDefaultIndex -UserValue $DefaultIndexValue -UserProvided:$script:DefaultIndexIsBound
     if ($effectiveDefaultIndex) {
         if (-not $DefaultIndexValue) {
-            Write-Info "默认索引：$effectiveDefaultIndex（可用 -DefaultIndex 覆盖）"
+            Write-Info "默认索引：$effectiveDefaultIndex（可在菜单索引源中覆盖）"
         }
         $uvArgs += @("--default-index", $effectiveDefaultIndex)
     }
@@ -966,7 +931,7 @@ function Invoke-UvPipInstall {
     Write-Debug ("执行命令：uv " + ($uvArgs -join " "))
     Invoke-UvCommand @uvArgs | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        throw "依赖安装失败（退出码：$LASTEXITCODE）。可尝试：-TorchBackend cpu 或设置 -DefaultIndex 镜像。"
+        throw "依赖安装失败（退出码：$LASTEXITCODE）。可重新执行环境初始化，尝试切换 Torch 后端为 cpu 或更换镜像源。"
     }
 
     Write-Ok "依赖安装完成"
@@ -977,7 +942,7 @@ function Install-EditableProject {
 
     $venv = Get-VenvInfo
     if (-not (Test-Path $venv.Python)) {
-        throw "虚拟环境不存在，请直接运行：.\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]。"
+        throw "虚拟环境不存在，请直接运行：.\\scripts\\manage.ps1，并在菜单中选择[环境初始化]。"
     }
 
     Ensure-Uv
@@ -1008,7 +973,7 @@ function Install-EditableProject {
 function Assert-ProjectImportable {
     $venv = Get-VenvInfo
     if (-not (Test-Path $venv.Python)) {
-        throw "虚拟环境不存在，请直接运行：.\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]。"
+        throw "虚拟环境不存在，请直接运行：.\\scripts\\manage.ps1，并在菜单中选择[环境初始化]。"
     }
 
     $envSnapshot = Use-ScopedProjectRuntimeEnv
@@ -1019,7 +984,7 @@ function Assert-ProjectImportable {
     }
 
     if ($LASTEXITCODE -ne 0 -or -not $appPath) {
-        throw "项目导入验证失败：无法导入 app/app.entrypoints。请先清理根目录残留 app 目录，然后重新运行 .\\scripts\\vwr.ps1 并在菜单中选择[环境初始化]。"
+        throw "项目导入验证失败：无法导入 app/app.entrypoints。请先清理根目录残留 app 目录，然后重新运行 .\\scripts\\manage.ps1 并在菜单中选择[环境初始化]。"
     }
 
     return $appPath.Trim()
@@ -1055,18 +1020,18 @@ function Ensure-ProjectImportable {
         }
     }
 
-    throw "当前环境尚未完成项目安装，请直接运行：.\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]。"
+    throw "当前环境尚未完成项目安装，请直接运行：.\\scripts\\manage.ps1，并在菜单中选择[环境初始化]。"
 }
 
 function Assert-DevTools {
     $venv = Get-VenvInfo
     if (-not (Test-Path $venv.Python)) {
-        throw "虚拟环境不存在，请直接运行：.\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]，然后开启[安装开发依赖]。"
+        throw "虚拟环境不存在，请直接运行：.\\scripts\\manage.ps1，并在菜单中选择[环境初始化]，然后开启[安装开发依赖]。"
     }
 
     $check = & $venv.Python -m pytest --version 2>&1
     if ($LASTEXITCODE -ne 0) {
-        throw "未检测到 pytest（开发依赖）。请直接运行：.\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]，然后开启[安装开发依赖]。"
+        throw "未检测到 pytest（开发依赖）。请直接运行：.\\scripts\\manage.ps1，并在菜单中选择[环境初始化]，然后开启[安装开发依赖]。"
     }
 }
 
@@ -1274,76 +1239,24 @@ function Show-StartupInpaintingPrecheck {
     }
 }
 
-function Test-ConfigHasLamaModelPath {
-    param([string]$ConfigPath)
-
-    if (-not $ConfigPath -or -not (Test-Path $ConfigPath)) {
-        return $false
-    }
-
-    try {
-        foreach ($line in Get-Content -Path $ConfigPath -Encoding UTF8) {
-            $trimmed = [string]$line
-            if (-not $trimmed) {
-                continue
-            }
-            if ($trimmed -match '^\s*(lama_model_path|lama_model_dir)\s*=\s*(.+?)\s*$') {
-                if ($Matches[2] -and $Matches[2].Trim()) {
-                    return $true
-                }
-            }
-        }
-    } catch {
-        Write-Debug "读取 LaMa 配置提示失败：$($_.Exception.Message)"
-    }
-
-    return $false
-}
-
-function Test-ShouldShowLamaTorchScriptHint {
-    param([string]$ConfigPath)
-
-    if ($env:VWR_LAMA_MODEL_PATH -and $env:VWR_LAMA_MODEL_PATH.Trim()) {
-        return $false
-    }
-
-    if (Test-ConfigHasLamaModelPath -ConfigPath $ConfigPath) {
-        return $false
-    }
-
-    foreach ($candidate in @(
-            (Join-Path $ProjectRoot "models/big-lama.pt"),
-            (Join-Path $ProjectRoot "models/lama/big-lama.pt")
-        )) {
-        if (Test-Path $candidate) {
-            return $false
-        }
-    }
-
-    return $true
-}
-
 function Show-Help {
-    Write-Host "🎛️ 智能视频水印去除工具 - 纯交互式脚本入口 (vwr.ps1)" -ForegroundColor Green
+    Write-Host "🎛️ 智能视频水印去除工具 - 纯交互式脚本入口 (manage.ps1)" -ForegroundColor Green
     Write-Host ("=" * 60) -ForegroundColor Cyan
     Write-Host ""
     Write-Host "用法：" -ForegroundColor Cyan
-    Write-Host "  直接运行：.\\scripts\\vwr.ps1" -ForegroundColor White
+    Write-Host "  直接运行：.\\scripts\\manage.ps1" -ForegroundColor White
     Write-Host ""
     Write-Host "菜单功能：" -ForegroundColor Cyan
     Write-Host "  1. 环境初始化：创建 .venv 并安装依赖" -ForegroundColor White
     Write-Host "  2. 启动程序：环境检查后启动 main.py" -ForegroundColor White
     Write-Host "  3. 代码质量检查：black / flake8 / mypy / bandit" -ForegroundColor White
-    Write-Host "  4. 运行测试：pytest + 可选 PowerShell 测试脚本" -ForegroundColor White
-    Write-Host "  5. 覆盖率分析：pytest-cov" -ForegroundColor White
-    Write-Host "  6. 性能测试：生成 JSON 报告" -ForegroundColor White
-    Write-Host "  7. 打包构建：PyInstaller 输出 release/" -ForegroundColor White
-    Write-Host "  8. 清理缓存与临时文件：basic / temp / all / deep" -ForegroundColor White
-    Write-Host "  9. CI 模式：运行质量、单测与可选门禁" -ForegroundColor White
-    Write-Host "  10. 模型安装：选择并下载 YOLO 检测模型或 LaMa 修复模型" -ForegroundColor White
+    Write-Host "  4. 运行测试：pytest + 可选覆盖率 / PowerShell 测试脚本" -ForegroundColor White
+    Write-Host "  5. 打包构建：PyInstaller 输出 release/" -ForegroundColor White
+    Write-Host "  6. 清理缓存与临时文件：basic / temp / all / deep" -ForegroundColor White
+    Write-Host "  7. 模型安装：选择并下载 YOLO 检测模型或 LaMa 修复模型" -ForegroundColor White
     Write-Host ""
     Write-Host "提示：" -ForegroundColor Cyan
-    Write-Host "  脚本已移除旧式尾参命令，请勿再使用 .\\scripts\\vwr.ps1 help/setup/run/test ..." -ForegroundColor White
+    Write-Host "  脚本已移除旧式尾参命令，请勿再使用 .\\scripts\\manage.ps1 help/setup/run/test ..." -ForegroundColor White
     Write-Host "  如需查看帮助，可在主菜单输入 H" -ForegroundColor White
     Write-Host ""
     Write-Host "LaMa TorchScript 权重：" -ForegroundColor Cyan
@@ -1362,12 +1275,9 @@ function Show-InteractiveMenuHeader {
     Write-Host "  2. 启动程序" -ForegroundColor White
     Write-Host "  3. 代码质量检查" -ForegroundColor White
     Write-Host "  4. 运行测试" -ForegroundColor White
-    Write-Host "  5. 覆盖率分析" -ForegroundColor White
-    Write-Host "  6. 性能测试" -ForegroundColor White
-    Write-Host "  7. 打包构建" -ForegroundColor White
-    Write-Host "  8. 清理缓存与临时文件" -ForegroundColor White
-    Write-Host "  9. CI 模式" -ForegroundColor White
-    Write-Host "  10. 模型安装" -ForegroundColor White
+    Write-Host "  5. 打包构建" -ForegroundColor White
+    Write-Host "  6. 清理缓存与临时文件" -ForegroundColor White
+    Write-Host "  7. 模型安装" -ForegroundColor White
     Write-Host "  H. 查看帮助" -ForegroundColor White
     Write-Host "  0. 退出" -ForegroundColor White
     Write-Host ""
@@ -1439,7 +1349,7 @@ function Read-TextWithDefault {
 
 function Show-LegacyCliRemovedNotice {
     Write-Host ""
-    Write-Host "当前脚本已改为纯交互模式，请直接运行：.\\scripts\\vwr.ps1" -ForegroundColor Yellow
+    Write-Host "当前脚本已改为纯交互模式，请直接运行：.\\scripts\\manage.ps1" -ForegroundColor Yellow
     Write-Host "不再支持旧式尾参命令：help/setup/run/test/quality/coverage/perf/build/clean/ci" -ForegroundColor Yellow
     Write-Host ""
 }
@@ -1622,6 +1532,17 @@ print(f"已更新配置：{config_path} -> [Models].lama_model_path=models/big-l
     Write-Ok "LaMa 修复模型安装完成：$targetPath"
 }
 
+function Read-YoloInstallOptions {
+    $script:YoloModel = Read-YoloModelKey
+    $script:YoloForceDownload = Read-YesNo -Prompt "是否强制重新下载该 YOLO 模型" -Default $false
+    $script:UpdateYoloConfig = Read-YesNo -Prompt "是否同步写入应用配置 [YOLO].model_type" -Default $true
+}
+
+function Read-LamaInstallOptions {
+    $script:LamaForceDownload = Read-YesNo -Prompt "是否强制重新下载 big-lama.pt" -Default $false
+    $script:UpdateLamaConfig = Read-YesNo -Prompt "是否同步写入应用配置 [Models].lama_model_path" -Default $true
+}
+
 function Invoke-InteractiveSetup {
     $script:Dev = Read-YesNo -Prompt "是否安装开发依赖" -Default $false
     $script:Python = Read-TextWithDefault -Prompt "Python 版本" -DefaultValue "3.12.10"
@@ -1661,15 +1582,12 @@ function Invoke-InteractiveSetup {
 
     $script:InstallYoloModel = Read-YesNo -Prompt "是否安装 YOLO 模型" -Default $false
     if ($script:InstallYoloModel) {
-        $script:YoloModel = Read-YoloModelKey
-        $script:YoloForceDownload = Read-YesNo -Prompt "是否强制重新下载该 YOLO 模型" -Default $false
-        $script:UpdateYoloConfig = Read-YesNo -Prompt "是否同步写入应用配置 [YOLO].model_type" -Default $true
+        Read-YoloInstallOptions
     }
 
     $script:InstallLamaTorchScriptModel = Read-YesNo -Prompt "是否安装 LaMa 修复模型 big-lama.pt" -Default $false
     if ($script:InstallLamaTorchScriptModel) {
-        $script:LamaForceDownload = Read-YesNo -Prompt "是否强制重新下载 big-lama.pt" -Default $false
-        $script:UpdateLamaConfig = Read-YesNo -Prompt "是否同步写入应用配置 [Models].lama_model_path" -Default $true
+        Read-LamaInstallOptions
     }
 
     Invoke-Setup
@@ -1679,14 +1597,11 @@ function Invoke-InteractiveModelInstall {
     $target = Read-ModelInstallTarget
     switch ($target) {
         "1" {
-            $script:YoloModel = Read-YoloModelKey
-            $script:YoloForceDownload = Read-YesNo -Prompt "是否强制重新下载该 YOLO 模型" -Default $false
-            $script:UpdateYoloConfig = Read-YesNo -Prompt "是否同步写入应用配置 [YOLO].model_type" -Default $true
+            Read-YoloInstallOptions
             Invoke-YoloModelInstall -ModelKey $script:YoloModel -Force:$script:YoloForceDownload -UpdateConfig:$script:UpdateYoloConfig
         }
         "2" {
-            $script:LamaForceDownload = Read-YesNo -Prompt "是否强制重新下载 big-lama.pt" -Default $false
-            $script:UpdateLamaConfig = Read-YesNo -Prompt "是否同步写入应用配置 [Models].lama_model_path" -Default $true
+            Read-LamaInstallOptions
             Invoke-LamaTorchScriptModelInstall -Force:$script:LamaForceDownload -UpdateConfig:$script:UpdateLamaConfig
         }
         default {
@@ -1716,37 +1631,18 @@ function Invoke-InteractiveQuality {
 }
 
 function Invoke-InteractiveTest {
-    $typeChoice = Read-ChoiceValue -Prompt "测试类型：1.unit 2.integration 3.all 4.audio 5.preferences 6.e2e 7.quality" -AllowedValues @("1", "2", "3", "4", "5", "6", "7") -DefaultValue "1"
+    $typeChoice = Read-ChoiceValue -Prompt "测试类型：1.unit 2.integration 3.all 4.audio 5.preferences 6.e2e" -AllowedValues @("1", "2", "3", "4", "5", "6") -DefaultValue "1"
     $script:Arg1 = switch ($typeChoice) {
         "1" { "unit" }
         "2" { "integration" }
         "3" { "all" }
         "4" { "audio" }
         "5" { "preferences" }
-        "6" { "e2e" }
-        default { "quality" }
+        default { "e2e" }
     }
     $script:Quick = Read-YesNo -Prompt "是否启用快速模式" -Default $true
     $script:Coverage = Read-YesNo -Prompt "是否附带覆盖率分析" -Default $false
-    $script:Performance = Read-YesNo -Prompt "是否附带性能测试" -Default $false
-    $script:Report = Read-YesNo -Prompt "是否保存 JSON 报告" -Default $false
     Invoke-Test
-}
-
-function Invoke-InteractiveCoverage {
-    $script:MinCoverage = [double](Read-TextWithDefault -Prompt "最低覆盖率阈值" -DefaultValue "80")
-    $script:FailOnLow = Read-YesNo -Prompt "低于阈值时是否失败" -Default $false
-    $script:OpenReport = Read-YesNo -Prompt "是否自动打开 HTML 报告" -Default $false
-    $script:Quick = Read-YesNo -Prompt "是否启用快速模式" -Default $false
-    Invoke-Coverage
-}
-
-function Invoke-InteractivePerf {
-    $script:Quick = Read-YesNo -Prompt "是否启用快速模式" -Default $true
-    $script:Iterations = [int](Read-TextWithDefault -Prompt "迭代次数" -DefaultValue "5")
-    $script:MemoryProfile = Read-YesNo -Prompt "是否采集内存信息" -Default $false
-    $script:GPUProfile = Read-YesNo -Prompt "是否采集 GPU 信息" -Default $false
-    Invoke-Perf
 }
 
 function Invoke-InteractiveBuild {
@@ -1766,31 +1662,20 @@ function Invoke-InteractiveClean {
     Invoke-Clean -Scope $script:CleanScope
 }
 
-function Invoke-InteractiveCI {
-    $script:Quick = Read-YesNo -Prompt "是否启用快速模式" -Default $false
-    $script:SkipCoverage = Read-YesNo -Prompt "是否跳过覆盖率检查" -Default $false
-    $script:SkipPerformance = Read-YesNo -Prompt "是否跳过性能测试" -Default $false
-    $script:TimeoutMinutes = [int](Read-TextWithDefault -Prompt "CI 超时时间（分钟）" -DefaultValue "30")
-    Invoke-CI
-}
-
 function Start-InteractiveMenu {
     while ($true) {
         Reset-ExecutionOptions
         Show-InteractiveMenuHeader
-        $choice = Read-ChoiceValue -Prompt "请输入选项" -AllowedValues @("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "H", "0") -DefaultValue "0"
+        $choice = Read-ChoiceValue -Prompt "请输入选项" -AllowedValues @("1", "2", "3", "4", "5", "6", "7", "H", "0") -DefaultValue "0"
 
         switch ($choice.ToUpperInvariant()) {
             "1" { Invoke-InteractiveSetup }
             "2" { Invoke-InteractiveRun }
             "3" { Invoke-InteractiveQuality }
             "4" { Invoke-InteractiveTest }
-            "5" { Invoke-InteractiveCoverage }
-            "6" { Invoke-InteractivePerf }
-            "7" { Invoke-InteractiveBuild }
-            "8" { Invoke-InteractiveClean }
-            "9" { Invoke-InteractiveCI }
-            "10" { Invoke-InteractiveModelInstall }
+            "5" { Invoke-InteractiveBuild }
+            "6" { Invoke-InteractiveClean }
+            "7" { Invoke-InteractiveModelInstall }
             "H" { Show-Help }
             "0" {
                 Write-Info "已退出交互式菜单"
@@ -1837,7 +1722,7 @@ function Invoke-Setup {
     $pyVer = & $venv.Python --version 2>&1
     Write-Ok "Python：$pyVer"
     Write-Ok "导入验证：$appPath"
-    Write-Ok "完成：可重新运行 .\\scripts\\vwr.ps1，并在菜单中选择[启动程序]。"
+    Write-Ok "完成：可重新运行 .\\scripts\\manage.ps1，并在菜单中选择[启动程序]。"
 }
 
 function Test-KeyPackages {
@@ -1866,7 +1751,7 @@ function Test-KeyPackages {
     }
 
     Write-Warn ("缺失关键依赖：" + ($missing -join ", "))
-    Write-Info "建议修复：重新运行 .\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]。"
+    Write-Info "建议修复：重新运行 .\\scripts\\manage.ps1，并在菜单中选择[环境初始化]。"
 
     if ($FixIfMissing) {
         Write-Info "AutoFix：尝试自动安装 requirements.txt ..."
@@ -1900,7 +1785,7 @@ function Invoke-Run {
             Write-Warn "虚拟环境不存在，AutoFix 将执行 setup..."
             Invoke-Setup
         } else {
-            throw "虚拟环境不存在，请直接运行：.\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]。"
+            throw "虚拟环境不存在，请直接运行：.\\scripts\\manage.ps1，并在菜单中选择[环境初始化]。"
         }
     }
 
@@ -1936,9 +1821,14 @@ function Invoke-Run {
         }
 
         if (-not $configIni) {
-            # 兜底：按 app/config/config_manager.py 的 Windows fallback 规则构造
-            $fallbackDir = Join-Path $env:USERPROFILE "AppData/Local/YourOrg/VideoWatermarkRemover"
-            $configIni = Join-Path $fallbackDir "config.ini"
+            # 兜底：本地开发优先项目根目录 config.ini，否则回退统一用户目录 ~/.video_watermark_remover/config.ini
+            $localConfig = Join-Path $ProjectRoot "config.ini"
+            if (Test-Path $localConfig) {
+                $configIni = $localConfig
+            } else {
+                $fallbackDir = Join-Path $env:USERPROFILE ".video_watermark_remover"
+                $configIni = Join-Path $fallbackDir "config.ini"
+            }
         }
 
         $configDir = Split-Path -Parent $configIni
@@ -1960,7 +1850,7 @@ function Invoke-Run {
         Write-Section "深度修复模型体检"
         Show-StartupInpaintingPrecheck -ConfigPath $configIni
     } else {
-        Write-Warn "已跳过环境检查（-SkipChecks）"
+        Write-Warn "已跳过环境检查"
     }
 
     Write-Section "运行 main.py"
@@ -2030,7 +1920,7 @@ function Invoke-Quality {
             $failed = $true
             Write-Err "Black 未通过"
             if (-not $Fix) {
-                Write-Info "可重新运行 .\\scripts\\vwr.ps1，并在菜单中选择[代码质量检查]，然后开启[自动修复]。"
+                Write-Info "可重新运行 .\\scripts\\manage.ps1，并在菜单中选择[代码质量检查]，然后开启[自动修复]。"
             }
         } else {
             Write-Ok "Black 通过"
@@ -2090,26 +1980,6 @@ function Invoke-Quality {
     Write-Ok "代码质量检查完成"
 }
 
-function Save-SimpleJsonReport {
-    param(
-        [string]$Prefix,
-        [hashtable]$Data
-    )
-
-    if (-not $Report) {
-        return
-    }
-
-    $logsDir = Join-Path $ProjectRoot "logs"
-    if (-not (Test-Path $logsDir)) {
-        New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
-    }
-
-    $path = Join-Path $logsDir ("{0}_{1}.json" -f $Prefix, (Get-Date -Format "yyyyMMdd_HHmmss"))
-    ($Data | ConvertTo-Json -Depth 6) | Out-File -FilePath $path -Encoding UTF8
-    Write-Ok "报告已保存：$path"
-}
-
 function Invoke-Pytest {
     param([string[]]$PytestArgs)
 
@@ -2122,7 +1992,7 @@ function Invoke-Pytest {
         # 先做一次关键依赖探测，避免 pytest 在收集阶段抛出难以理解的 ImportError
         $depsOk = Test-KeyPackages
         if (-not $depsOk) {
-            Write-Err "关键依赖未安装或不完整，无法运行 pytest。请直接运行：.\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]，然后开启[安装开发依赖]。"
+            Write-Err "关键依赖未安装或不完整，无法运行 pytest。请直接运行：.\\scripts\\manage.ps1，并在菜单中选择[环境初始化]，然后开启[安装开发依赖]。"
             return 2
         }
 
@@ -2167,27 +2037,9 @@ function Invoke-Test {
     $type = if ($Arg1) { $Arg1 } else { "all" }
     $type = $type.ToLowerInvariant()
 
-    $validTypes = @("unit", "integration", "quality", "audio", "e2e", "preferences", "all")
+    $validTypes = @("unit", "integration", "audio", "e2e", "preferences", "all")
     if ($validTypes -notcontains $type) {
         throw "未知测试类型：$type。可选：$($validTypes -join ', ')"
-    }
-
-    $start = Get-Date
-    $reportData = @{
-        Command = "test"
-        Type = $type
-        Quick = [bool]$Quick
-        Coverage = [bool]$Coverage
-        Performance = [bool]$Performance
-        StartTime = $start
-        Results = @{}
-    }
-
-    if ($type -eq "quality") {
-        Invoke-Quality
-        $reportData.Results.quality = @{ exitCode = 0 }
-        Save-SimpleJsonReport -Prefix "test_report" -Data $reportData
-        return
     }
 
     $exitCode = 0
@@ -2196,7 +2048,6 @@ function Invoke-Test {
         $pytestArgs = @("tests/unit", "-v")
         if ($Quick) { $pytestArgs += @("-m", "not slow") }
         $exitCode = Invoke-Pytest -PytestArgs $pytestArgs
-        $reportData.Results.unit = @{ exitCode = $exitCode }
     } elseif ($type -eq "integration") {
         $pytestArgs = @("tests/integration", "-v")
         if ($Quick) { $pytestArgs += @("-m", "not slow") }
@@ -2205,17 +2056,14 @@ function Invoke-Test {
             Write-Warn "未收集到任何集成测试（pytest 退出码 5）。请确认依赖已安装，或检查 tests/integration 下是否存在 test_*.py。"
             $exitCode = 0
         }
-        $reportData.Results.integration = @{ exitCode = $exitCode }
     } elseif ($type -eq "all") {
         $pytestArgs = @("tests", "-v")
         if ($Quick) { $pytestArgs += @("-m", "not slow") }
         $exitCode = Invoke-Pytest -PytestArgs $pytestArgs
-        $reportData.Results.pytest = @{ exitCode = $exitCode }
 
         if (-not $Quick) {
             $psArgs = @()
             if (Is-VerboseEnabled) { $psArgs += "-Verbose" }
-            if ($Quick) { $psArgs += "-Quick" }
 
             foreach ($psTest in @(
                     @{ name = "audio"; path = "tests/e2e/ps1/test_audio_processing.ps1" },
@@ -2225,7 +2073,6 @@ function Invoke-Test {
                 if (Test-Path $psTest.path) {
                     Write-Info "运行 PowerShell 测试：$($psTest.path)"
                     $code = Invoke-PowerShellScriptFile -ScriptPath $psTest.path -ScriptArgs $psArgs
-                    $reportData.Results[$psTest.name] = @{ exitCode = $code }
                     if ($code -ne 0) {
                         $exitCode = $code
                     }
@@ -2249,35 +2096,16 @@ function Invoke-Test {
 
         Write-Info "运行 PowerShell 测试：$scriptPath"
         $exitCode = Invoke-PowerShellScriptFile -ScriptPath $scriptPath -ScriptArgs $psArgs
-        $reportData.Results[$type] = @{ exitCode = $exitCode }
     }
 
     if ($Coverage) {
         try {
             Invoke-Coverage
-            $reportData.Results.coverage = @{ exitCode = 0 }
         } catch {
-            $reportData.Results.coverage = @{ exitCode = 1; error = $_.Exception.Message }
+            Write-Err "覆盖率分析失败：$($_.Exception.Message)"
             $exitCode = 1
         }
     }
-
-    if ($Performance) {
-        try {
-            Invoke-Perf
-            $reportData.Results.performance = @{ exitCode = 0 }
-        } catch {
-            $reportData.Results.performance = @{ exitCode = 1; error = $_.Exception.Message }
-            $exitCode = 1
-        }
-    }
-
-    $end = Get-Date
-    $reportData.EndTime = $end
-    $reportData.DurationSeconds = ($end - $start).TotalSeconds
-    $reportData.ExitCode = $exitCode
-
-    Save-SimpleJsonReport -Prefix "test_report" -Data $reportData
 
     if ($exitCode -ne 0) {
         throw "测试失败（退出码：$exitCode）"
@@ -2310,156 +2138,18 @@ function Invoke-Coverage {
     if ($Quick) {
         $pytestArgs += @("-m", "not slow", "-x")
     }
-    if ($FailOnLow) {
-        $pytestArgs += "--cov-fail-under=$MinCoverage"
-    }
 
     $exitCode = Invoke-Pytest -PytestArgs $pytestArgs
     if ($exitCode -ne 0) {
-        if ($FailOnLow) {
-            throw "覆盖率未达标或测试失败（退出码：$exitCode）"
-        }
         Write-Warn "覆盖率测试存在失败（退出码：$exitCode），但已尝试生成报告"
     }
 
     $indexHtml = Join-Path $covHtmlDir "index.html"
     if (Test-Path $indexHtml) {
         Write-Ok "覆盖率报告：$indexHtml"
-        if ($OpenReport) {
-            Start-Process $indexHtml | Out-Null
-            Write-Info "已打开覆盖率报告"
-        }
     } else {
         Write-Warn "未找到 HTML 覆盖率报告（可能未安装 pytest-cov 或运行失败）"
     }
-}
-
-function Invoke-Perf {
-    Write-Section "性能基准测试 (perf)"
-
-    $venv = Get-VenvInfo
-    if (-not (Test-Path $venv.Python)) {
-        throw "虚拟环境不存在，请直接运行：.\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]。"
-    }
-
-    $logsDir = Join-Path $ProjectRoot "logs"
-    if (-not (Test-Path $logsDir)) {
-        New-Item -ItemType Directory -Path $logsDir -Force | Out-Null
-    }
-
-    $reportPath = $PerfReportPath
-    if (-not $reportPath) {
-        $reportPath = Join-Path $logsDir ("performance_report_{0}.json" -f (Get-Date -Format "yyyyMMdd_HHmmss"))
-    }
-
-    $pyCode = @"
-import json
-import platform
-import sys
-import time
-from pathlib import Path
-
-def cpu_task(n: int) -> int:
-    total = 0
-    for i in range(n):
-        total += (i * i) % 97
-    return total
-
-def main() -> int:
-    report_path = Path(sys.argv[1])
-    iterations = int(sys.argv[2])
-    quick = sys.argv[3] == "1"
-    gpu_profile = sys.argv[4] == "1"
-    memory_profile = sys.argv[5] == "1"
-
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    start = time.time()
-
-    data = {
-        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "params": {
-            "iterations": iterations,
-            "quick": quick,
-            "gpu_profile": gpu_profile,
-            "memory_profile": memory_profile,
-        },
-        "system": {
-            "python": sys.version,
-            "platform": platform.platform(),
-        },
-        "benchmarks": {},
-        "gpu": {},
-        "memory": {},
-    }
-
-    try:
-        import psutil  # type: ignore
-        vm = psutil.virtual_memory()
-        data["system"].update({
-            "cpu_count_logical": psutil.cpu_count(logical=True),
-            "cpu_count_physical": psutil.cpu_count(logical=False),
-            "memory_total": vm.total,
-            "memory_available": vm.available,
-        })
-    except Exception as e:
-        data["system"]["psutil_error"] = str(e)
-
-    n = 600_000 if quick else 2_000_000
-    durations = []
-    for _ in range(max(1, iterations)):
-        t0 = time.time()
-        cpu_task(n)
-        durations.append(time.time() - t0)
-    data["benchmarks"]["cpu_task"] = {
-        "n": n,
-        "iterations": len(durations),
-        "avg_seconds": sum(durations) / len(durations),
-        "min_seconds": min(durations),
-        "max_seconds": max(durations),
-    }
-
-    if gpu_profile:
-        try:
-            import torch  # type: ignore
-            data["gpu"]["torch_version"] = getattr(torch, "__version__", None)
-            data["gpu"]["cuda_available"] = bool(torch.cuda.is_available())
-            if torch.cuda.is_available():
-                data["gpu"]["device_count"] = int(torch.cuda.device_count())
-                data["gpu"]["device_name"] = torch.cuda.get_device_name(0)
-        except Exception as e:
-            data["gpu"]["error"] = str(e)
-
-    if memory_profile:
-        try:
-            import os
-            import psutil  # type: ignore
-            p = psutil.Process(os.getpid())
-            data["memory"]["rss"] = int(p.memory_info().rss)
-        except Exception as e:
-            data["memory"]["error"] = str(e)
-
-    data["duration_seconds"] = time.time() - start
-    with report_path.open("w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-
-    print(str(report_path))
-    return 0
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-"@
-
-    $quickFlag = if ($Quick) { "1" } else { "0" }
-    $gpuFlag = if ($GPUProfile) { "1" } else { "0" }
-    $memFlag = if ($MemoryProfile) { "1" } else { "0" }
-
-    Write-Info "生成报告：$reportPath"
-    & $venv.Python -c $pyCode $reportPath $Iterations $quickFlag $gpuFlag $memFlag | Out-Host
-    if ($LASTEXITCODE -ne 0) {
-        throw "性能测试失败（退出码：$LASTEXITCODE）"
-    }
-
-    Write-Ok "性能报告已生成"
 }
 
 function Invoke-Build {
@@ -2467,7 +2157,7 @@ function Invoke-Build {
 
     $venv = Get-VenvInfo
     if (-not (Test-Path $venv.Python)) {
-        throw "虚拟环境不存在，请直接运行：.\\scripts\\vwr.ps1，并在菜单中选择[环境初始化]，然后开启[安装开发依赖]。"
+        throw "虚拟环境不存在，请直接运行：.\\scripts\\manage.ps1，并在菜单中选择[环境初始化]，然后开启[安装开发依赖]。"
     }
 
     Ensure-ProjectImportable
@@ -2488,10 +2178,10 @@ function Invoke-Build {
         if ($Quick) { $pytestArgs += @("-m", "not slow") }
         $code = Invoke-Pytest -PytestArgs $pytestArgs
         if ($code -ne 0) {
-            throw "构建前测试失败（退出码：$code）。可使用 -SkipTests 跳过。"
+            throw "构建前测试失败（退出码：$code）。如需跳过，请在打包构建菜单中选择跳过构建前测试。"
         }
     } else {
-        Write-Warn "已跳过构建前测试（-SkipTests）"
+        Write-Warn "已跳过构建前测试"
     }
 
     foreach ($p in @("build", "dist", "release")) {
@@ -2870,7 +2560,7 @@ function Invoke-Clean {
         }
 
         if ((Test-ContainsAccessDeniedFailure -Failures $failures) -and -not (Test-IsElevated)) {
-            Write-Warn "检测到权限拒绝，当前 PowerShell 不是管理员会话。请以管理员身份重新打开 PowerShell 后，再运行 .\\scripts\\vwr.ps1 执行清理。"
+            Write-Warn "检测到权限拒绝，当前 PowerShell 不是管理员会话。请以管理员身份重新打开 PowerShell 后，再运行 .\\scripts\\manage.ps1 执行清理。"
         }
 
         Write-Warn "清理完成：成功 $removedCount 项，失败 $($failures.Count) 项，已继续处理其余项。"
@@ -2878,123 +2568,6 @@ function Invoke-Clean {
     }
 
     Write-Ok "清理完成，共处理 $removedCount 项"
-}
-
-function Invoke-CI {
-    Initialize-Log
-    Write-Section "CI 模式 (ci)"
-
-    $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
-
-    $results = @{
-        Timestamp = Get-Date
-        Success = $false
-        Steps = @()
-        Params = @{
-            Quick = [bool]$Quick
-            SkipCoverage = [bool]$SkipCoverage
-            SkipPerformance = [bool]$SkipPerformance
-            MinCoverage = $MinCoverage
-        }
-    }
-
-    function Add-StepResult {
-        param(
-            [string]$Name,
-            [bool]$Passed,
-            [string]$Details = ""
-        )
-
-        $results.Steps += @{
-            Name = $Name
-            Passed = $Passed
-            Details = $Details
-            Timestamp = Get-Date
-        }
-    }
-
-    $overallOk = $true
-
-    if ((Get-Date) -gt $deadline) { throw "CI 超时" }
-    try {
-        Invoke-Quality
-        Add-StepResult -Name "quality" -Passed $true
-    } catch {
-        $overallOk = $false
-        Add-StepResult -Name "quality" -Passed $false -Details $_.Exception.Message
-    }
-
-    if ((Get-Date) -gt $deadline) { throw "CI 超时" }
-    try {
-        $pytestArgs = @("tests/unit", "-v")
-        if ($Quick) { $pytestArgs += @("-m", "not slow") }
-        $code = Invoke-Pytest -PytestArgs $pytestArgs
-        if ($code -ne 0) { throw "pytest 失败（退出码：$code）" }
-        Add-StepResult -Name "unit" -Passed $true
-    } catch {
-        $overallOk = $false
-        Add-StepResult -Name "unit" -Passed $false -Details $_.Exception.Message
-    }
-
-    if (-not $SkipCoverage) {
-        if ((Get-Date) -gt $deadline) { throw "CI 超时" }
-        $oldFailOnLow = $FailOnLow
-        $script:FailOnLow = $true
-        try {
-            Invoke-Coverage
-            Add-StepResult -Name "coverage" -Passed $true
-        } catch {
-            $overallOk = $false
-            Add-StepResult -Name "coverage" -Passed $false -Details $_.Exception.Message
-        } finally {
-            $script:FailOnLow = $oldFailOnLow
-        }
-    } else {
-        Add-StepResult -Name "coverage" -Passed $true -Details "skipped"
-    }
-
-    if (-not $SkipPerformance) {
-        if ((Get-Date) -gt $deadline) { throw "CI 超时" }
-        try {
-            Invoke-Perf
-            Add-StepResult -Name "perf" -Passed $true
-        } catch {
-            $overallOk = $false
-            Add-StepResult -Name "perf" -Passed $false -Details $_.Exception.Message
-        }
-    } else {
-        Add-StepResult -Name "perf" -Passed $true -Details "skipped"
-    }
-
-    $results.Success = $overallOk
-
-    $out = $OutputFile
-    if (-not $out) {
-        $out = Join-Path $ArtifactsDir "ci-results.json"
-    }
-
-    $outDir = Split-Path -Parent $out
-    if ($outDir -and (-not (Test-Path $outDir))) {
-        New-Item -ItemType Directory -Path $outDir -Force | Out-Null
-    }
-
-    ($results | ConvertTo-Json -Depth 8) | Out-File -FilePath $out -Encoding UTF8
-    Write-Ok "CI 结果已写入：$out"
-
-    try {
-        if (-not (Test-Path $ArtifactsDir)) {
-            New-Item -ItemType Directory -Path $ArtifactsDir -Force | Out-Null
-        }
-        if (Test-Path "logs") {
-            Copy-Item -Path "logs" -Destination (Join-Path $ArtifactsDir "logs") -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    } catch {
-        Write-Warn "收集制品失败：$($_.Exception.Message)"
-    }
-
-    if (-not $overallOk) {
-        throw "CI 未通过"
-    }
 }
 
 try {

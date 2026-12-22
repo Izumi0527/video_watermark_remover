@@ -54,7 +54,7 @@ tests/test_data/
 .\tests\e2e\ps1\test_audio_processing.ps1
 
 # 运行性能基准测试（生成 JSON 报告到 logs/）
-.\scripts\vwr.ps1 perf
+.\scripts\manage.ps1 perf
 
 # 运行端到端测试时会自动生成配置文件
 .\tests\e2e\ps1\test_end_to_end.ps1

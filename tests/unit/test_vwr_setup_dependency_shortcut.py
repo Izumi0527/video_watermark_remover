@@ -20,7 +20,7 @@ def _find_pwsh() -> str:
         executable = shutil.which(candidate)
         if executable:
             return executable
-    pytest.skip("未找到 PowerShell 可执行文件，跳过 vwr.ps1 定向测试")
+    pytest.skip("未找到 PowerShell 可执行文件，跳过 manage.ps1 定向测试")
 
 
 def _strip_dispatch_block(content: str) -> str:
@@ -29,7 +29,7 @@ def _strip_dispatch_block(content: str) -> str:
         re.MULTILINE,
     )
     stripped, count = pattern.subn("\n", content)
-    assert count == 1, "未能从 scripts/vwr.ps1 中移除结尾命令分发块"
+    assert count == 1, "未能从 scripts/manage.ps1 中移除结尾命令分发块"
     return stripped
 
 
@@ -82,9 +82,9 @@ def _run_powershell_harness(tmp_path: Path, harness: str) -> dict:
     scripts_dir = project_root / "scripts"
     scripts_dir.mkdir(parents=True, exist_ok=True)
 
-    original_script = Path("scripts/vwr.ps1").read_text(encoding="utf-8-sig")
+    original_script = Path("scripts/manage.ps1").read_text(encoding="utf-8-sig")
     stripped_script = _strip_dispatch_block(original_script)
-    test_script = scripts_dir / "vwr.ps1"
+    test_script = scripts_dir / "manage.ps1"
     test_script.write_text(
         stripped_script + "\n\n" + textwrap.dedent(harness).strip() + "\n",
         encoding="utf-8-sig",
@@ -158,7 +158,7 @@ def test_show_lama_torchscript_hint_outputs_download_guidance(tmp_path: Path) ->
 
 def test_vwr_menu_help_mentions_lama_torchscript_download_link() -> None:
     completed = subprocess.run(
-        [_find_pwsh(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/vwr.ps1"],
+        [_find_pwsh(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/manage.ps1"],
         text=True,
         encoding="utf-8",
         errors="replace",

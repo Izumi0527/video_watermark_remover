@@ -12,9 +12,8 @@ include config.ini.example
 include LICENSE
 include main.py
 
-# 入口脚本（Windows PowerShell）
-include scripts/README.md
-recursive-include scripts *.ps1 *.md
+# 入口脚本
+recursive-include scripts *.ps1 *.sh
 
 # 应用代码与资源
 recursive-include src/app *.py

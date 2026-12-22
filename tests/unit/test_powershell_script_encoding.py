@@ -75,7 +75,7 @@ def test_powershell_e2e_scripts_do_not_use_invalid_array_filter() -> None:
 
 def test_vwr_prefers_pwsh_for_child_powershell_scripts() -> None:
     """统一脚本入口应优先使用 PowerShell 7 运行子脚本。"""
-    content = Path("scripts/vwr.ps1").read_text(encoding="utf-8-sig")
+    content = Path("scripts/manage.ps1").read_text(encoding="utf-8-sig")
     assert "Get-Command pwsh" in content
 
 
