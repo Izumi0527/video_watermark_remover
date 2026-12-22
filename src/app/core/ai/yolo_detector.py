@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from configparser import ConfigParser
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, List, Optional, Sequence
+from typing import TYPE_CHECKING, Any, List, Optional, Sequence, cast
 
 import cv2
 import numpy as np
@@ -63,6 +63,8 @@ class YOLOWatermarkDetector:
         """
         self.logger = logging.getLogger(__name__)
         self.model: Optional["YOLO"] = None
+        self.secondary_model: Optional["YOLO"] = None
+        self.secondary_model_path: Optional[str] = None
 
         # 加载配置（如果未提供则加载默认配置）
         config = config or ConfigManager.load_config()
@@ -94,8 +96,18 @@ class YOLOWatermarkDetector:
             if iou_threshold is not None
             else config.getfloat("YOLO", "iou_threshold", fallback=0.45)
         )
-        self.batch_size = config.getint("YOLO", "batch_size", fallback=8)
+        self.batch_size = config.getint("YOLO", "batch_size", fallback=16)
+        self._use_half: bool = str(self.device).startswith("cuda")
         self.auto_download = config.getboolean("YOLO", "auto_download_model", fallback=True)
+        self.enable_ensemble_detection = config.getboolean(
+            "YOLO", "enable_ensemble_detection", fallback=True
+        )
+        self.ensemble_conf_threshold = config.getfloat(
+            "YOLO", "ensemble_conf_threshold", fallback=0.20
+        )
+        self.ensemble_rescue_conf_threshold = config.getfloat(
+            "YOLO", "ensemble_rescue_conf_threshold", fallback=0.14
+        )
         self.model_dir = Path(config.get("Paths", "default_model_dir", fallback="./models"))
         configured_min_area = config.getint("YOLO", "min_area_pixels", fallback=0)
         self.min_area_pixels = max(
@@ -105,18 +117,18 @@ class YOLOWatermarkDetector:
         # 掩码生成参数：用于改善 C（边界不准：偏移/过大/过小）
         # 说明：当前模型输出为检测框（boxes），需要通过 bbox→mask 生成修复区域。
         # 这里将固定 padding 改为“自适应 padding + 可配置微调”，避免不同分辨率/水印尺寸下边界失真。
-        self.mask_padding_px = max(0, config.getint("YOLO", "mask_padding_px", fallback=4))
+        self.mask_padding_px = max(0, config.getint("YOLO", "mask_padding_px", fallback=8))
         self.mask_padding_ratio = max(
-            0.0, config.getfloat("YOLO", "mask_padding_ratio", fallback=0.02)
+            0.0, config.getfloat("YOLO", "mask_padding_ratio", fallback=0.04)
         )
-        self.mask_padding_max = max(0, config.getint("YOLO", "mask_padding_max", fallback=24))
+        self.mask_padding_max = max(0, config.getint("YOLO", "mask_padding_max", fallback=28))
         self.mask_erode_iterations = max(
             0, config.getint("YOLO", "mask_erode_iterations", fallback=0)
         )
         self.mask_dilate_iterations = max(
             0, config.getint("YOLO", "mask_dilate_iterations", fallback=0)
         )
-        self.mask_close_kernel = max(0, config.getint("YOLO", "mask_close_kernel", fallback=5))
+        self.mask_close_kernel = max(0, config.getint("YOLO", "mask_close_kernel", fallback=7))
         self.mask_refiner = MaskRefiner(
             profile="complex_logo",
             close_kernel=self.mask_close_kernel,
@@ -207,7 +219,7 @@ class YOLOWatermarkDetector:
 
         return str(model_file)
 
-    def load_model(self) -> bool:
+    def load_model(self) -> bool:  # noqa: C901
         """
         加载 YOLO 模型到 GPU/CPU
 
@@ -225,6 +237,29 @@ class YOLOWatermarkDetector:
             # 移动到设备
             model.to(self.device)
             self.model = model
+
+            # 双模型互补集成：仅当主模型为 yolo11x-watermark 且本地已有 corzent 权重时自动加载
+            self.secondary_model = None
+            self.secondary_model_path = None
+            if self.enable_ensemble_detection and self.model_type == "yolo11x-watermark":
+                corzent_path = self.model_dir / "yolo11x-watermark-corzent.pt"
+                if corzent_path.exists():
+                    try:
+                        secondary = YOLO(str(corzent_path))
+                        secondary.to(self.device)
+                        self.secondary_model = secondary
+                        self.secondary_model_path = str(corzent_path)
+                        self.logger.info(
+                            f"✅ Ensemble secondary model loaded: {self.secondary_model_path} "
+                            f"(conf={min(self.conf_threshold, self.ensemble_conf_threshold):.2f})"
+                        )
+                    except Exception as sec_exc:  # noqa: BLE001
+                        self.secondary_model = None
+                        self.secondary_model_path = None
+                        self.logger.warning(
+                            "Secondary ensemble model failed to load, continuing with primary model: %s",
+                            sec_exc,
+                        )
 
             self.logger.info("✅ YOLO model loaded successfully")
             self.logger.info(f"  - Model Type: {self.model_type}")
@@ -265,6 +300,285 @@ class YOLOWatermarkDetector:
             self.logger.error(f"❌ Failed to load YOLO model: {e}")
             return False
 
+    @staticmethod
+    def _is_cuda_oom_error(exc: BaseException) -> bool:
+        """判断异常是否为 CUDA OOM，避免在 OOM 时误回退到更占显存的 FP32。"""
+        return "out of memory" in str(exc).lower()
+
+    def _run_model_inference(
+        self,
+        inputs: Any,
+        *,
+        model: Optional["YOLO"] = None,
+        conf_threshold: Optional[float] = None,
+    ) -> Sequence["Results"]:
+        """执行 YOLO 推理；CUDA 默认启用 FP16 半精度，非 OOM 失败时自动回退 FP32。"""
+        active_model = self.model if model is None else model
+        if active_model is None:
+            raise RuntimeError("YOLO model not loaded")
+        active_conf = self.conf_threshold if conf_threshold is None else float(conf_threshold)
+        if self._use_half:
+            try:
+                return cast(
+                    Sequence["Results"],
+                    active_model(
+                        inputs,
+                        conf=active_conf,
+                        iou=self.iou_threshold,
+                        verbose=False,
+                        device=self.device,
+                        half=True,
+                    ),
+                )
+            except TypeError:
+                self._use_half = False
+                self.logger.debug("YOLO model does not accept half kwarg, using default precision")
+            except RuntimeError as exc:
+                if self._is_cuda_oom_error(exc):
+                    raise
+                self._use_half = False
+                self.logger.warning("YOLO FP16 inference failed, falling back to FP32: %s", exc)
+        return cast(
+            Sequence["Results"],
+            active_model(
+                inputs,
+                conf=active_conf,
+                iou=self.iou_threshold,
+                verbose=False,
+                device=self.device,
+            ),
+        )
+
+    @staticmethod
+    def _extract_xyxy_array(boxes: Any) -> Optional[np.ndarray]:
+        """从 YOLO boxes 对象提取 (N, 4) float32 坐标数组。"""
+        xyxy_arr, _confs = YOLOWatermarkDetector._extract_xyxy_and_conf(boxes)
+        return xyxy_arr
+
+    @staticmethod
+    def _extract_xyxy_and_conf(  # noqa: C901
+        boxes: Any,
+    ) -> tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+        """从 YOLO boxes 对象一次性提取 (N, 4) xyxy 与 (N,) conf 数组。"""
+        if boxes is None or len(boxes) == 0:
+            return None, None
+
+        xyxy_arr = None
+        conf_arr = None
+        try:
+            xyxy_arr = boxes.xyxy.detach().cpu().numpy()
+        except Exception:  # noqa: BLE001
+            xyxy_arr = None
+
+        try:
+            raw_conf = getattr(boxes, "conf", None)
+            if raw_conf is not None:
+                conf_arr = raw_conf.detach().cpu().numpy()
+        except Exception:  # noqa: BLE001
+            conf_arr = None
+
+        if xyxy_arr is None:
+            coords_list = []
+            confs_list = []
+            for box in boxes:
+                coords = None
+                try:
+                    coords = box.xyxy[0].detach().cpu().numpy()
+                except Exception:  # noqa: BLE001
+                    coords = None
+                if coords is None or len(coords) < 4:
+                    continue
+                coords_list.append(coords[:4])
+                try:
+                    c_val = getattr(box, "conf", None)
+                    confs_list.append(
+                        float(c_val[0].detach().cpu().item()) if c_val is not None else 1.0
+                    )
+                except Exception:  # noqa: BLE001
+                    confs_list.append(1.0)
+            if coords_list:
+                xyxy_arr = np.asarray(coords_list, dtype=np.float32)
+                conf_arr = np.asarray(confs_list, dtype=np.float32)
+
+        if xyxy_arr is None or xyxy_arr.size == 0 or xyxy_arr.size % 4 != 0:
+            return None, None
+
+        xyxy_out = np.asarray(xyxy_arr, dtype=np.float32).reshape(-1, 4)
+        if conf_arr is None or conf_arr.size != xyxy_out.shape[0]:
+            conf_out = np.ones((xyxy_out.shape[0],), dtype=np.float32)
+        else:
+            conf_out = np.asarray(conf_arr, dtype=np.float32).reshape(-1)
+        return xyxy_out, conf_out
+
+    @staticmethod
+    def _filter_anchored_rescue_boxes(
+        anchors: np.ndarray,
+        candidates: np.ndarray,
+        frame_shape: Sequence[int],
+    ) -> Optional[np.ndarray]:
+        """仅保留与本帧确认水印框空间邻接且水平有投影重叠的低置信度候选框。"""
+        if anchors is None or anchors.size == 0 or candidates is None or candidates.size == 0:
+            return None
+        h, w = frame_shape[:2]
+        margin = float(max(48, int(round(min(h, w) * 0.08))))
+        kept = []
+        for cand in candidates:
+            cx1, cy1, cx2, cy2 = (float(v) for v in cand[:4])
+            if not np.all(np.isfinite((cx1, cy1, cx2, cy2))):
+                continue
+            for anchor in anchors:
+                ax1, ay1, ax2, ay2 = (float(v) for v in anchor[:4])
+                if not np.all(np.isfinite((ax1, ay1, ax2, ay2))):
+                    continue
+                has_x_overlap = min(cx2, ax2) > max(cx1, ax1)
+                close_y = cy2 >= (ay1 - margin) and cy1 <= (ay2 + margin)
+                if has_x_overlap and close_y:
+                    kept.append(cand[:4])
+                    break
+        if not kept:
+            return None
+        return np.asarray(kept, dtype=np.float32).reshape(-1, 4)
+
+    @staticmethod
+    def _find_cross_model_consensus_boxes(  # noqa: C901
+        primary_candidates: Optional[np.ndarray],
+        secondary_candidates: Optional[np.ndarray],
+    ) -> Optional[np.ndarray]:
+        """双模型空间共识：两套独立网络低置信度候选框高度重叠时共同晋升为锚框。"""
+        if (
+            primary_candidates is None
+            or primary_candidates.size == 0
+            or secondary_candidates is None
+            or secondary_candidates.size == 0
+        ):
+            return None
+
+        matched_primary: set[int] = set()
+        matched_secondary: set[int] = set()
+        for p_idx, p_box in enumerate(primary_candidates):
+            px1, py1, px2, py2 = (float(v) for v in p_box[:4])
+            if not np.all(np.isfinite((px1, py1, px2, py2))):
+                continue
+            p_area = max(0.0, px2 - px1) * max(0.0, py2 - py1)
+            if p_area <= 0.0:
+                continue
+            for s_idx, s_box in enumerate(secondary_candidates):
+                sx1, sy1, sx2, sy2 = (float(v) for v in s_box[:4])
+                if not np.all(np.isfinite((sx1, sy1, sx2, sy2))):
+                    continue
+                s_area = max(0.0, sx2 - sx1) * max(0.0, sy2 - sy1)
+                if s_area <= 0.0:
+                    continue
+                ix1, iy1 = max(px1, sx1), max(py1, sy1)
+                ix2, iy2 = min(px2, sx2), min(py2, sy2)
+                if ix2 <= ix1 or iy2 <= iy1:
+                    continue
+                inter = (ix2 - ix1) * (iy2 - iy1)
+                union = p_area + s_area - inter
+                iou = (inter / union) if union > 0.0 else 0.0
+                min_ratio = inter / min(p_area, s_area)
+                if iou >= 0.30 or min_ratio >= 0.50:
+                    matched_primary.add(p_idx)
+                    matched_secondary.add(s_idx)
+
+        promoted = [primary_candidates[i][:4] for i in sorted(matched_primary)]
+        promoted.extend(secondary_candidates[j][:4] for j in sorted(matched_secondary))
+        if not promoted:
+            return None
+        return np.asarray(promoted, dtype=np.float32).reshape(-1, 4)
+
+    def _merge_results_to_mask(  # noqa: C901
+        self,
+        primary_result: Any,
+        secondary_result: Any,
+        frame_shape: Sequence[int],
+        *,
+        primary_uses_rescue_conf: bool = False,
+    ) -> NDArray[np.uint8]:
+        """合并主/副模型检测框（含双模型空间共识与锚定门控补全）后再统一精修。"""
+        if secondary_result is None:
+            if not primary_uses_rescue_conf:
+                return self._result_to_mask(primary_result, frame_shape)
+            primary_masks = getattr(primary_result, "masks", None)
+            if primary_masks is not None:
+                return self._result_to_mask(primary_result, frame_shape)
+            p_xyxy, p_confs = self._extract_xyxy_and_conf(getattr(primary_result, "boxes", None))
+            if p_xyxy is None or p_confs is None:
+                h, w = frame_shape[:2]
+                return np.zeros((h, w), dtype=np.uint8)
+            keep = np.isfinite(p_confs) & (p_confs >= float(self.conf_threshold))
+            if not np.any(keep):
+                h, w = frame_shape[:2]
+                return np.zeros((h, w), dtype=np.uint8)
+            return self._xyxy_to_mask(p_xyxy[keep], frame_shape)
+
+        primary_masks = getattr(primary_result, "masks", None)
+        secondary_masks = getattr(secondary_result, "masks", None)
+        if primary_masks is not None or secondary_masks is not None:
+            base = self._result_to_mask(primary_result, frame_shape)
+            extra = self._result_to_mask(secondary_result, frame_shape)
+            if np.any(extra):
+                return np.maximum(base, extra).astype(np.uint8)
+            return base
+
+        primary_conf = float(self.conf_threshold)
+        secondary_conf = self._get_secondary_conf_threshold()
+        primary_xyxy, primary_confs = self._extract_xyxy_and_conf(
+            getattr(primary_result, "boxes", None)
+        )
+        sec_xyxy, sec_confs = self._extract_xyxy_and_conf(getattr(secondary_result, "boxes", None))
+
+        anchor_arrays = []
+        primary_candidates: Optional[np.ndarray] = None
+        if primary_xyxy is not None and primary_confs is not None:
+            p_finite = np.isfinite(primary_confs)
+            p_confirmed = p_finite & (primary_confs >= primary_conf)
+            if np.any(p_confirmed):
+                anchor_arrays.append(primary_xyxy[p_confirmed])
+            p_cand = p_finite & ~p_confirmed
+            if np.any(p_cand):
+                primary_candidates = primary_xyxy[p_cand]
+
+        sec_candidates: Optional[np.ndarray] = None
+        if sec_xyxy is not None and sec_confs is not None:
+            finite_mask = np.isfinite(sec_confs)
+            confirmed_mask = finite_mask & (sec_confs >= secondary_conf)
+            if np.any(confirmed_mask):
+                anchor_arrays.append(sec_xyxy[confirmed_mask])
+            candidate_mask = finite_mask & ~confirmed_mask
+            if np.any(candidate_mask):
+                sec_candidates = sec_xyxy[candidate_mask]
+
+        # 双模型低置信度空间共识晋升为锚框（覆盖主副模型同时短暂跌破阈值的帧）
+        consensus = self._find_cross_model_consensus_boxes(primary_candidates, sec_candidates)
+        if consensus is not None:
+            anchor_arrays.append(consensus)
+
+        if not anchor_arrays:
+            h, w = frame_shape[:2]
+            return np.zeros((h, w), dtype=np.uint8)
+
+        anchors = np.vstack(anchor_arrays) if len(anchor_arrays) > 1 else anchor_arrays[0]
+        rescued_parts = []
+        if primary_candidates is not None:
+            rescued_p = self._filter_anchored_rescue_boxes(anchors, primary_candidates, frame_shape)
+            if rescued_p is not None:
+                rescued_parts.append(rescued_p)
+        if sec_candidates is not None:
+            rescued_s = self._filter_anchored_rescue_boxes(anchors, sec_candidates, frame_shape)
+            if rescued_s is not None:
+                rescued_parts.append(rescued_s)
+        merged_xyxy = np.vstack([anchors, *rescued_parts]) if rescued_parts else anchors
+        return self._xyxy_to_mask(merged_xyxy, frame_shape)
+
+    def _get_secondary_conf_threshold(self) -> float:
+        return min(float(self.conf_threshold), float(self.ensemble_conf_threshold))
+
+    def _get_secondary_rescue_conf_threshold(self) -> float:
+        secondary_conf = self._get_secondary_conf_threshold()
+        raw_rescue = float(getattr(self, "ensemble_rescue_conf_threshold", 0.14))
+        return min(secondary_conf, max(0.05, raw_rescue))
+
     def detect_watermark(self, frame: NDArray[np.uint8]) -> Optional[NDArray[np.uint8]]:
         """
         检测水印区域（纯 GPU pipeline）
@@ -287,22 +601,43 @@ class YOLOWatermarkDetector:
 
         try:
             # GPU 显存检查（仅在 GPU 模式下）
-            if self.device == "cuda":
+            if str(self.device).startswith("cuda"):
                 if not ensure_gpu_memory(min_free_mb=300):
                     self.logger.warning("Insufficient GPU memory for detection")
                     # 不抛出异常，让检测继续（可能会触发 CUDA OOM）
 
-            # YOLO 推理（纯 GPU）
-            results: Sequence["Results"] = model(
-                frame,
-                conf=self.conf_threshold,
-                iou=self.iou_threshold,
-                verbose=False,
-                device=self.device,
+            # YOLO 推理（双模型启用时主/副模型统一使用 rescue_conf 做空间共识，单模型保持 conf_threshold）
+            secondary_model = getattr(self, "secondary_model", None)
+            use_secondary = secondary_model is not None and getattr(
+                self, "enable_ensemble_detection", False
             )
+            primary_infer_conf = (
+                self._get_secondary_rescue_conf_threshold()
+                if use_secondary
+                else self.conf_threshold
+            )
+            results = self._run_model_inference(frame, conf_threshold=primary_infer_conf)
+            secondary_result = None
+            if use_secondary:
+                try:
+                    sec_results = self._run_model_inference(
+                        frame,
+                        model=secondary_model,
+                        conf_threshold=self._get_secondary_rescue_conf_threshold(),
+                    )
+                    secondary_result = sec_results[0] if sec_results else None
+                except Exception as sec_exc:  # noqa: BLE001
+                    self.logger.warning(
+                        "Secondary YOLO detection failed, using primary: %s", sec_exc
+                    )
 
             # Results → Mask 转换（优先使用分割 masks，若无则回退到 boxes）
-            mask = self._result_to_mask(results[0], frame.shape)
+            mask = self._merge_results_to_mask(
+                results[0],
+                secondary_result,
+                frame.shape,
+                primary_uses_rescue_conf=use_secondary,
+            )
 
             return mask
 
@@ -310,7 +645,9 @@ class YOLOWatermarkDetector:
             self.logger.error(f"YOLO detection failed: {e}")
             raise DetectionError(f"YOLO 检测失败: {e}")
 
-    def detect_batch(self, frames: List[NDArray[np.uint8]]) -> List[Optional[NDArray[np.uint8]]]:
+    def detect_batch(  # noqa: C901
+        self, frames: List[NDArray[np.uint8]]
+    ) -> List[Optional[NDArray[np.uint8]]]:
         """
         批量检测水印（GPU 优势）
 
@@ -331,8 +668,50 @@ class YOLOWatermarkDetector:
             return []
 
         try:
+            secondary_model = getattr(self, "secondary_model", None)
+            use_secondary = secondary_model is not None and getattr(
+                self, "enable_ensemble_detection", False
+            )
+
+            def _detect_chunk(chunk: List[NDArray[np.uint8]]) -> List[Optional[NDArray[np.uint8]]]:
+                primary_infer_conf = (
+                    self._get_secondary_rescue_conf_threshold()
+                    if use_secondary
+                    else self.conf_threshold
+                )
+                results = self._run_model_inference(chunk, conf_threshold=primary_infer_conf)
+                sec_results: Optional[Sequence["Results"]] = None
+                if use_secondary:
+                    try:
+                        sec_results = self._run_model_inference(
+                            chunk,
+                            model=secondary_model,
+                            conf_threshold=self._get_secondary_rescue_conf_threshold(),
+                        )
+                    except Exception as sec_exc:  # noqa: BLE001
+                        self.logger.warning(
+                            "Secondary YOLO batch detection failed, using primary: %s", sec_exc
+                        )
+                        sec_results = None
+                chunk_masks: List[Optional[NDArray[np.uint8]]] = []
+                for idx, result in enumerate(results):
+                    sec_result = (
+                        sec_results[idx]
+                        if sec_results is not None and idx < len(sec_results)
+                        else None
+                    )
+                    chunk_masks.append(
+                        self._merge_results_to_mask(
+                            result,
+                            sec_result,
+                            chunk[idx].shape,
+                            primary_uses_rescue_conf=use_secondary,
+                        )
+                    )
+                return chunk_masks
+
             # GPU 显存自适应批大小
-            if self.device == "cuda" and len(frames) > 0:
+            if str(self.device).startswith("cuda") and len(frames) > 0:
                 frame_size = frames[0].shape[:2]  # (H, W)
                 safe_batch_size = get_safe_batch_size(self.batch_size, frame_size)
 
@@ -341,46 +720,15 @@ class YOLOWatermarkDetector:
                         f"Adaptive batch size: processing {len(frames)} frames "
                         f"in batches of {safe_batch_size}"
                     )
-                    # 分批处理
-                    all_masks = []
+                    all_masks: List[Optional[NDArray[np.uint8]]] = []
                     for i in range(0, len(frames), safe_batch_size):
                         batch = frames[i : i + safe_batch_size]
-
-                        # 确保有足够显存
                         ensure_gpu_memory(min_free_mb=300)
-
-                        # 批量推理
-                        results: Sequence["Results"] = model(
-                            batch,
-                            conf=self.conf_threshold,
-                            iou=self.iou_threshold,
-                            verbose=False,
-                            device=self.device,
-                        )
-
-                        # 转换掩码
-                        for j, result in enumerate(results):
-                            mask = self._result_to_mask(result, batch[j].shape)
-                            all_masks.append(mask)
-
+                        all_masks.extend(_detect_chunk(batch))
                     return all_masks
 
             # 标准批量推理（GPU 并行）
-            results = model(
-                frames,
-                conf=self.conf_threshold,
-                iou=self.iou_threshold,
-                verbose=False,
-                device=self.device,
-            )
-
-            # 批量转换 Boxes → Mask
-            masks = []
-            for i, result in enumerate(results):
-                mask = self._result_to_mask(result, frames[i].shape)
-                masks.append(mask)
-
-            return masks
+            return _detect_chunk(frames)
 
         except Exception as e:
             self.logger.error(f"Batch detection failed: {e}")
@@ -484,47 +832,18 @@ class YOLOWatermarkDetector:
             return seg_mask
         return self._boxes_to_mask(getattr(result, "boxes", None), frame_shape)
 
-    def _boxes_to_mask(  # noqa: C901
-        self, boxes: Any, frame_shape: Sequence[int]
-    ) -> NDArray[np.uint8]:
-        """
-        将 YOLO bounding boxes 转换为二值 mask
+    def _boxes_to_mask(self, boxes: Any, frame_shape: Sequence[int]) -> NDArray[np.uint8]:
+        """将 YOLO bounding boxes 转换为二值 mask。"""
+        h, w = frame_shape[:2]
+        xyxy_arr = self._extract_xyxy_array(boxes)
+        if xyxy_arr is None or xyxy_arr.size == 0:
+            return np.zeros((h, w), dtype=np.uint8)
+        return self._xyxy_to_mask(xyxy_arr, frame_shape)
 
-        Args:
-            boxes: YOLO boxes 对象
-            frame_shape: 帧形状 (H, W, C)
-
-        Returns:
-            二值 mask (H, W) uint8
-        """
+    def _xyxy_to_mask(self, xyxy_arr: np.ndarray, frame_shape: Sequence[int]) -> NDArray[np.uint8]:
+        """将 (N, 4) xyxy 检测框数组转换为经过自适应 padding 与精修的二值 mask。"""
         h, w = frame_shape[:2]
         mask: NDArray[np.uint8] = np.zeros((h, w), dtype=np.uint8)
-
-        if boxes is None or len(boxes) == 0:
-            return mask
-
-        # 兼容 ultralytics Boxes：优先一次性取出 xyxy，避免循环中频繁 cpu() 开销
-        xyxy_arr = None
-        try:
-            xyxy_arr = boxes.xyxy.detach().cpu().numpy()
-        except Exception:  # noqa: BLE001
-            xyxy_arr = None
-
-        if xyxy_arr is None:
-            # 兜底：逐个 box 读取
-            coords_list = []
-            for box in boxes:
-                coords = None
-                try:
-                    coords = box.xyxy[0].detach().cpu().numpy()
-                except Exception:  # noqa: BLE001
-                    coords = None
-                if coords is None or len(coords) < 4:
-                    continue
-                coords_list.append(coords[:4])
-            if coords_list:
-                xyxy_arr = np.asarray(coords_list, dtype=np.float32)
-
         if xyxy_arr is None or xyxy_arr.size == 0:
             return mask
 
@@ -536,6 +855,8 @@ class YOLOWatermarkDetector:
                 float(coord[2]),
                 float(coord[3]),
             )
+            if not np.all(np.isfinite((x1_f, y1_f, x2_f, y2_f))):
+                continue
 
             # 起点用 floor，终点用 ceil，确保覆盖完整目标
             x1 = int(np.floor(x1_f))
@@ -565,8 +886,10 @@ class YOLOWatermarkDetector:
         return self._postprocess_mask(mask, frame_shape)
 
     def cleanup(self):
-        """清理 GPU 内存"""
-        if self.device != "cuda":
+        """清理 GPU 内存与模型引用"""
+        self.secondary_model = None
+        self.secondary_model_path = None
+        if not str(self.device).startswith("cuda"):
             return
 
         try:

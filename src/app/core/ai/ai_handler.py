@@ -24,6 +24,7 @@ from .image_inpainter import ImageInpainter
 from .image_processor import apply_postprocessing, apply_preprocessing
 from .inpainting_backends.factory import create_inpainting_backend
 from .temporal_coordinator import TemporalCoordinator
+from .temporal_mask_stabilizer import TemporalMaskStabilizer
 
 # 导入拆分出的检测和修复模块
 from .yolo_detector import YOLOWatermarkDetector
@@ -68,19 +69,19 @@ class AIHandler:
         # 从ai_params提取参数（使用默认值）
         self.requested_gpu_inpainting = self.ai_params.get("use_gpu_inpainting", False)
         self.use_gpu_inpainting = self.requested_gpu_inpainting
-        self.conf_threshold = self.ai_params.get("conf_threshold", 0.5)
+        self.conf_threshold = self.ai_params.get("conf_threshold", 0.25)
         self.device_preference = self.ai_params.get("device", "auto")  # "cuda"/"cpu"/"auto"
         raw_min_area_pixels = self.ai_params.get("min_area_pixels")
         self.min_area_pixels = int(raw_min_area_pixels) if raw_min_area_pixels is not None else None
         self.inpainting_algorithm = self.ai_params.get("inpainting_algorithm", "gpu_dl")
         self.requested_inpainting_backend = self._derive_requested_inpainting_backend()
         self.opencv_inpainting_method = self._derive_opencv_inpainting_method()
-        self.inpaint_radius = self.ai_params.get("inpaint_radius", 3)
-        raw_quality_level = self.ai_params.get("quality_level", 3)
-        self.quality_level = int(raw_quality_level) if raw_quality_level is not None else 3
-        raw_gpu_memory_limit_mb = self.ai_params.get("gpu_memory_mb", 2048)
+        self.inpaint_radius = self.ai_params.get("inpaint_radius", 4)
+        raw_quality_level = self.ai_params.get("quality_level", 4)
+        self.quality_level = int(raw_quality_level) if raw_quality_level is not None else 4
+        raw_gpu_memory_limit_mb = self.ai_params.get("gpu_memory_mb", 4096)
         self.gpu_memory_limit_mb = (
-            int(raw_gpu_memory_limit_mb) if raw_gpu_memory_limit_mb is not None else 2048
+            int(raw_gpu_memory_limit_mb) if raw_gpu_memory_limit_mb is not None else 4096
         )
         self.effective_gpu_memory_budget_mb: Optional[int] = None
 
@@ -104,6 +105,10 @@ class AIHandler:
 
         self.enable_mask_tracking = bool(self.ai_params.get("enable_mask_tracking", False))
         self._parse_mask_tracking_params()
+        self.enable_temporal_stabilization = bool(
+            self.ai_params.get("enable_temporal_stabilization", True)
+        )
+        self.temporal_mask_stabilizer = TemporalMaskStabilizer()
 
         self.enable_mixed_inpainting = bool(self.ai_params.get("enable_mixed_inpainting", False))
         raw_mixed_ratio = self.ai_params.get("mixed_inpainting_area_ratio_threshold", 0.003)
@@ -172,10 +177,11 @@ class AIHandler:
 
         # 初始化 YOLO 检测器(在设置 device 之后) - 使用ai_params中的参数
         # 从配置对象读取模型类型(默认: yolo11x-watermark-corzent)
+        explicit_iou = self.ai_params.get("iou_threshold")
         self.watermark_detector = YOLOWatermarkDetector(
             config=self.config,  # 使用配置对象驱动
             conf_threshold=self.conf_threshold,  # 使用参数而非硬编码
-            iou_threshold=0.4,
+            iou_threshold=float(explicit_iou) if explicit_iou is not None else None,
             device=self.device,
             min_area_pixels=self.min_area_pixels,
         )
@@ -514,6 +520,9 @@ class AIHandler:
         self._mask_tracking_last_mask = None
         self._mask_tracking_stable_hits = 0
         self.temporal_coordinator.reset()
+        stabilizer = getattr(self, "temporal_mask_stabilizer", None)
+        if stabilizer is not None:
+            stabilizer.reset()
 
         self._batch_timing_stats = _build_empty_batch_timing_stats()
         self._batch_timing_last_reset_at = time.time()
@@ -718,16 +727,27 @@ class AIHandler:
 
         self._mask_tracking_next_frame_index = base_frame_index + len(prepared_frames)
 
+        # 未开启关键帧跟踪时，对 >=4 帧的视频批次启用轻量时序稳定（抑制瞬态误检/桥接短丢检/防框抖动）
+        if (
+            not self.enable_mask_tracking
+            and getattr(self, "enable_temporal_stabilization", True)
+            and len(masks) >= 4
+        ):
+            stabilizer = getattr(self, "temporal_mask_stabilizer", None)
+            if stabilizer is not None:
+                masks = stabilizer.stabilize_batch(masks)
+
         inpaint_started_at = time.time()
+        # 预处理仅用于辅助检测，修复阶段必须使用清晰原图避免画质污染。
         precomputed_inpainting_results = self._try_batch_inpaint_frames(
-            prepared_frames,
+            frames,
             masks,
         )
         inpaint_cost = time.time() - inpaint_started_at
 
         finalize_started_at = time.time()
         results: list[Tuple[np.ndarray, dict]] = []
-        for index, (frame, prepared_frame, mask, processing_info) in enumerate(
+        for index, (frame, _prepared_frame, mask, processing_info) in enumerate(
             zip(frames, prepared_frames, masks, processing_infos)
         ):
             self._reset_runtime_trace_fields()
@@ -735,7 +755,7 @@ class AIHandler:
             results.append(
                 self._finalize_processed_frame(
                     original_frame=frame,
-                    working_frame=prepared_frame,
+                    working_frame=frame,
                     mask=mask,
                     processing_info=processing_info,
                     watermark_selection_params=watermark_selection_params,
@@ -849,9 +869,10 @@ class AIHandler:
     ) -> Tuple[np.ndarray, dict]:
         self._reset_runtime_trace_fields()
         processing_info = self._create_processing_info(frame)
-        working_frame = self._apply_preprocessing_if_needed(frame, processing_info)
+        # 预处理仅用于水印检测，修复与最终输出始终保留清晰原图。
+        detection_frame = self._apply_preprocessing_if_needed(frame, processing_info)
         mask, detection_error = self._resolve_mask(
-            working_frame,
+            detection_frame,
             watermark_selection_params,
             processing_info,
         )
@@ -859,7 +880,7 @@ class AIHandler:
             return frame, {"error": detection_error}
         return self._finalize_processed_frame(
             original_frame=frame,
-            working_frame=working_frame,
+            working_frame=frame,
             mask=mask,
             processing_info=processing_info,
             watermark_selection_params=watermark_selection_params,
@@ -984,6 +1005,10 @@ class AIHandler:
 
         if not hasattr(self, "enable_mask_tracking"):
             self.enable_mask_tracking = False
+        if not hasattr(self, "enable_temporal_stabilization"):
+            self.enable_temporal_stabilization = True
+        if not hasattr(self, "temporal_mask_stabilizer"):
+            self.temporal_mask_stabilizer = TemporalMaskStabilizer()
         if not hasattr(self, "mask_tracking_interval"):
             self.mask_tracking_interval = 3
         if not hasattr(self, "mask_tracking_warmup_frames"):
@@ -1489,9 +1514,24 @@ class AIHandler:
         return label_mapping.get(backend_id, "GPU Deep Learning")
 
     def _disable_gpu_inpainting(self, reason: str, clear_loaded_model_path: bool = True) -> None:
-        """禁用 GPU 修复，并记录明确的降级原因。"""
+        """禁用 GPU 修复，释放旧后端显存资源并记录明确的降级原因。"""
+        previous_backend = self.deep_inpainting_backend
         self.use_gpu_inpainting = False
         self.deep_inpainting_backend = None
+        if previous_backend is not None:
+            cleanup = getattr(previous_backend, "cleanup", None)
+            if callable(cleanup):
+                try:
+                    cleanup()
+                except Exception as exc:  # noqa: BLE001
+                    self.logger.debug("清理 GPU 修复后端资源失败: %s", exc)
+            if self.device == "cuda":
+                try:
+                    empty_cache = getattr(getattr(torch, "cuda", None), "empty_cache", None)
+                    if callable(empty_cache):
+                        empty_cache()
+                except Exception as exc:  # noqa: BLE001
+                    self.logger.debug("释放 CUDA 缓存失败: %s", exc)
         if clear_loaded_model_path:
             self.loaded_inpainting_model_path = None
             self.loaded_inpainting_asset_ref = None

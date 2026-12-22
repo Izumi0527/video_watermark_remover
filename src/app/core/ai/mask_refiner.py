@@ -157,7 +157,7 @@ class MaskRefiner:
         return restored
 
     @staticmethod
-    def _fill_short_linear_gaps(  # noqa: C901
+    def _fill_short_linear_gaps(
         mask: NDArray[np.uint8],
         *,
         max_gap: int,
@@ -168,42 +168,24 @@ class MaskRefiner:
             return mask
 
         filled = np.asarray(mask, dtype=np.uint8).copy()
-
-        def _read_horizontal(major: int, minor: int) -> np.uint8:
-            return filled[major, minor]
-
-        def _write_horizontal(major: int, start: int, end: int) -> None:
-            filled[major, start:end] = 255
-
-        def _read_vertical(major: int, minor: int) -> np.uint8:
-            return filled[minor, major]
-
-        def _write_vertical(major: int, start: int, end: int) -> None:
-            filled[start:end, major] = 255
-
         if axis == "horizontal":
-            major_len, minor_len = filled.shape[0], filled.shape[1]
-            read_value = _read_horizontal
-            write_range = _write_horizontal
+            active_rows = np.flatnonzero(np.any(filled > 0, axis=1))
+            for row_index in active_rows:
+                positions = np.flatnonzero(filled[row_index])
+                if positions.size < 2:
+                    continue
+                gaps = np.diff(positions) - 1
+                for idx in np.flatnonzero((gaps > 0) & (gaps <= max_gap)):
+                    filled[row_index, positions[idx] + 1 : positions[idx + 1]] = 255
         else:
-            major_len, minor_len = filled.shape[1], filled.shape[0]
-            read_value = _read_vertical
-            write_range = _write_vertical
-
-        for major_index in range(major_len):
-            active_positions = [
-                minor_index
-                for minor_index in range(minor_len)
-                if int(read_value(major_index, minor_index)) > 0
-            ]
-            if len(active_positions) < 2:
-                continue
-            previous = active_positions[0]
-            for current in active_positions[1:]:
-                gap = int(current - previous - 1)
-                if 0 < gap <= max_gap:
-                    write_range(major_index, previous + 1, current)
-                previous = current
+            active_cols = np.flatnonzero(np.any(filled > 0, axis=0))
+            for col_index in active_cols:
+                positions = np.flatnonzero(filled[:, col_index])
+                if positions.size < 2:
+                    continue
+                gaps = np.diff(positions) - 1
+                for idx in np.flatnonzero((gaps > 0) & (gaps <= max_gap)):
+                    filled[positions[idx] + 1 : positions[idx + 1], col_index] = 255
         return filled
 
     def _bridge_complex_logo_cracks(
@@ -254,7 +236,7 @@ class MaskRefiner:
 
         return np.maximum.reduce(candidates).astype(np.uint8)
 
-    def refine(
+    def refine(  # noqa: C901
         self,
         raw_mask: Optional[NDArray[np.uint8]],
         frame_shape: Optional[Sequence[int]] = None,
@@ -272,8 +254,17 @@ class MaskRefiner:
         if not np.any(mask):
             return self._binarize_mask(mask)
 
-        refined = self._binarize_mask(mask)
+        # 在裁剪前按原始 frame_shape 解析核大小，避免改变自适应上限语义
         close_kernel = self._resolve_close_kernel(frame_shape)
+        height, width = mask.shape[:2]
+        ys, xs = np.nonzero(mask)
+        pad = max(16, close_kernel * 3 + 4, self.erode_iterations + self.dilate_iterations + 4)
+        roi_y1 = max(0, int(ys.min()) - pad)
+        roi_y2 = min(height, int(ys.max()) + 1 + pad)
+        roi_x1 = max(0, int(xs.min()) - pad)
+        roi_x2 = min(width, int(xs.max()) + 1 + pad)
+        full_coverage = roi_y1 == 0 and roi_x1 == 0 and roi_y2 == height and roi_x2 == width
+        refined = self._binarize_mask(mask if full_coverage else mask[roi_y1:roi_y2, roi_x1:roi_x2])
 
         if self.erode_iterations > 0:
             fine_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
@@ -315,4 +306,10 @@ class MaskRefiner:
         refined = self._remove_small_components(refined, close_kernel=close_kernel)
         if self.profile == "complex_logo":
             refined = self._restore_internal_holes(refined, preserved_holes)
-        return self._binarize_mask(refined)
+        refined = self._binarize_mask(refined)
+        if full_coverage:
+            return refined
+
+        output = np.zeros(mask.shape, dtype=np.uint8)
+        output[roi_y1:roi_y2, roi_x1:roi_x2] = refined
+        return output

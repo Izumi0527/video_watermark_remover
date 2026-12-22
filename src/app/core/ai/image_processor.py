@@ -192,6 +192,8 @@ def postprocess_smooth_edges(
     blur_size = blur_radius * 2 + 1
     blurred_mask = cv2.GaussianBlur(dilated_mask.astype(np.float32), (blur_size, blur_size), 0)
     blurred_mask = blurred_mask / 255.0
+    # 原始 mask 核心内 100% 保留修复结果，防止边缘羽化把原图水印文字反渗回来
+    blurred_mask = np.maximum(blurred_mask, (mask > 0).astype(np.float32))
 
     # 混合原图和修复图
     result = np.zeros_like(processed, dtype=np.float32)
