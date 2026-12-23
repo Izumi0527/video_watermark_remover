@@ -1,7 +1,7 @@
 # 智能视频水印去除工具架构文档
 
 > 版本：v0.8.0
-> 更新日期：2026-05-04
+> 更新日期：2026-12-23
 > 适用范围：当前 `main` 分支本地代码快照
 > 主要读者：维护者、功能实现代理、测试与发布负责人
 
@@ -17,11 +17,11 @@
 
 本次梳理基于本地文件扫描，排除了 `.venv`、`.git`、缓存、构建产物和覆盖率目录。
 
-- `src/app`：117 个 Python 源码文件，约 22,930 行。
-- `tests`：114 个 Python 测试文件，约 16,465 行。
+- `src/app`：112 个 Python 源码文件，约 25,619 行。
+- `tests`：111 个 Python 测试文件，约 20,774 行。
 - `docs`：77 个 Markdown 文档。
-- `scripts/manage.ps1`：统一 PowerShell 入口，约 94 KB。
-- `scripts/manage.sh`：与 PowerShell 脚本功能对齐的 Bash 交互入口。
+- `scripts/manage.ps1`：统一 PowerShell 交互入口，约 87 KB。
+- `scripts/manage.sh`：与 PowerShell 脚本功能对齐的 Bash 交互入口，约 42 KB。
 - `pyproject.toml`：包元数据版本为 `0.8.0`。
 - `src/app/__init__.py`：应用可见版本为 `0.8.0`。
 
@@ -31,11 +31,11 @@
 
 核心技术栈：
 
-- GUI：`PyQt6`
+- GUI：`PyQt6`（石墨深色 / 浅色双主题体系 + SVG 主题图标）
 - 图像处理：`OpenCV`、`NumPy`、`Pillow`
-- 检测模型：`Ultralytics YOLO`
-- 深度修复：`PyTorch`、内置轻量 U-Net、LaMa TorchScript 后端
-- 音视频封装：`FFmpeg` / `ffprobe`
+- 检测模型：`Ultralytics YOLO`（支持双模型互补集成与 CUDA FP16 加速）
+- 图像修复：`PyTorch`、`LaMa TorchScript` 深度修复后端与 `OpenCV` 传统修复后端
+- 音视频封装：`FFmpeg` / `ffprobe`（支持动态 CRF 高质量重编码与音频保留）
 - 工程脚本：`uv`、PowerShell、Bash、`pytest`、`black`、`flake8`、`mypy`、`bandit`
 
 ### 1.3 运行入口
@@ -81,12 +81,11 @@ flowchart TD
     VideoFlow --> AIHandler
     Batch --> AIHandler
 
-    AIHandler --> YOLO[YOLO 水印检测]
-    AIHandler --> Mask[MaskRefiner / TemporalCoordinator]
+    AIHandler --> YOLO["YOLO 检测 / 双模型空间共识"]
+    AIHandler --> Mask["MaskRefiner / TemporalCoordinator / TemporalMaskStabilizer"]
     AIHandler --> Inpaint[修复后端工厂]
 
     Inpaint --> OpenCV[OpenCV Telea / NS / Custom]
-    Inpaint --> UNet[Legacy U-Net]
     Inpaint --> LaMa[LaMa TorchScript]
 
     VideoFlow --> Output[输出路径与编码策略]
@@ -112,6 +111,7 @@ flowchart TD
 video_watermark_remover/
   main.py                         # 最薄启动入口
   pyproject.toml                  # 包元数据、依赖、工具配置
+  config.ini.example              # 配置模板（本地根目录 config.ini 优先于用户目录）
   requirements*.txt               # 运行与开发依赖
   scripts/
     manage.ps1                    # Windows 交互式工程入口
@@ -121,15 +121,17 @@ video_watermark_remover/
     *.pt                          # 本地模型权重，属于运行资产
   src/app/
     entrypoints.py                # 应用启动入口
+    assets/icons/                 # 深/浅色主题 SVG 图标资源
     config/                       # 配置、偏好、参数快照、样式
-    core/                         # AI、视频、音频处理核心
+    core/                         # AI、视频、音频处理核心与统一异常体系
     ui/                           # PyQt6 页面、组件、批处理 UI
     utils/                        # 模型下载、日志、指标、格式等工具
   tests/
     unit/                         # 单元测试
-    integration/                  # 集成测试
-    e2e/ps1/                      # PowerShell 端到端脚本
+    integration/                  # 集成测试（含 ai/、ui/、runtime/ 等）
+    e2e/                          # 端到端测试（ps1/ 与 test_phase5_gpu_e2e.py）
     future/                       # 未来或暂挂测试
+    test_data/                    # 测试配置与模型元数据 fixture
   docs/
     architecture.md               # 当前架构文档
     archive/                      # 归档专题文档与历史报告
@@ -158,73 +160,76 @@ video_watermark_remover/
   - 定义 `AdvancedParamsSnapshot`、`ProcessingContext`、`ResolvedPerformanceConfig`、`ResolvedOutputConfig`。
   - 负责处理模式、工作线程数、GPU 显存预算、输出格式、压缩质量、音频保留等运行时解析。
 - `config_manager.py`
-  - 负责加载、创建和保存 `config.ini`。
-  - 提供检测阈值、修复方法、批处理并发、重试次数等配置读取入口。
+  - 负责加载、创建和保存 `config.ini`；采用**本地开发优先**策略：若项目根目录存在 `config.ini` 则优先读取，否则统一收拢到 `~/.video_watermark_remover/config.ini`（与 `user_preferences.json` 同目录）。
+  - 配置默认值采用单份定义并程序化生成小写镜像，避免双份漂移；提供检测阈值、双模型集成参数、修复方法、批处理并发、重试次数等配置读取入口。
 - `validators.py`
-  - 提供参数校验规则，避免 UI 或历史配置写入非法值。
-- `preferences_defaults.py`、`preferences_storage.py`、`preferences_validator.py`、`user_preferences_manager.py`
-  - 旧入口或兼容入口，继续桥接偏好默认值、存储、校验和管理能力。
+  - 提供参数校验规则（排除 `bool` 误当整型及非有限浮点），避免 UI 或历史配置写入非法值。
+- `user_preferences_manager.py`
+  - 保留作为薄兼容入口，桥接 `preferences/` 包（旧 `preferences_defaults.py`、`preferences_storage.py`、`preferences_validator.py` 已清理移除）。
 - `preferences/`
   - 当前偏好实现的主要包。
-  - `defaults.py` 定义默认偏好。
-  - `storage.py` 负责 JSON 文件读写和默认值合并。
-  - `validator.py` 负责用户偏好安全校验。
+  - `defaults.py` 定义默认偏好（与 `config.ini` 调优默认参数保持对齐）。
+  - `storage.py` 负责 JSON 文件原子保存、非 `dict` JSON 防护与默认值合并。
+  - `validator.py` 负责用户偏好安全校验（含 `bool` 与非有限浮点防护）。
   - `manager.py` 负责最近文件、窗口状态、高级参数快照、导入导出和自动保存。
 - `styles/`
-  - 当前 UI 样式系统。
+  - 当前 UI 样式系统（已升级石墨深色主题并支持浅/深色切换）。
   - `tokens.py`、`colors.py` 定义基础色彩和 token。
-  - `factory.py`、`manager.py` 装配全局样式。
-  - `sections/` 拆分按钮、下拉框、输入框、进度条、标签页、主窗口等 QSS 片段。
+  - `factory.py`、`manager.py` 装配全局样式并绑定 `src/app/assets/icons/` 下的主题 SVG 图标。
+  - `sections/` 拆分按钮、复选框、下拉框、分组框、图标、标签、列表、主窗口、进度条、微调框、标签页、文本框等 QSS 片段。
 
-### 4.3 `src/app/core/ai`
+### 4.3 `src/app/core/exceptions.py` 与 `src/app/core/ai`
 
-AI 层负责检测水印区域、生成和修正掩码、选择修复后端、执行单帧或批量修复，并把运行痕迹写回处理详情。
+`src/app/core/exceptions.py` 定义全局统一异常体系（`VideoWatermarkRemoverError` 基类及 `ConfigError`、`FileProcessingError`、`AIModelError`、`AudioProcessingError`、`VideoProcessingError`、`UIError` 子树），供各核心模块复用。
+
+AI 层负责检测水印区域、生成和稳定掩码、选择修复后端、执行单帧或批量修复，并把运行痕迹写回处理详情。
 
 主要文件：
 
 - `ai_handler.py`
   - 当前 AI 核心协调器。
   - 负责设备选择、模型加载、运行时参数刷新、单帧处理、批量处理、掩码解析、修复后端选择、fallback、trace 汇总。
+  - 解耦预处理帧与修复/输出原帧，避免模糊降噪污染 LaMa 底图或未检出帧画质；兼容历史配置中的 `legacy_unet` 值并自动迁移至 `lama`。
 - `yolo_detector.py`
   - YOLO 检测器。
-  - 支持默认专用模型、`corzent` 微调模型、`yolo11s`、自定义模型路径。
+  - 支持默认专用模型、`corzent` 微调模型、`yolo11s`、自定义模型路径，并在 CUDA 环境下自动启用 FP16 半精度推理（含 OOM 回退保护）。
+  - 支持**双模型互补集成检测**（`enable_ensemble_detection`、`ensemble_conf_threshold`）与**锚定门控低置信度补全**（`ensemble_rescue_conf_threshold`），副模型异常时自动回退过滤。
   - 负责检测框、分割 mask、padding、形态学后处理和批量检测。
 - `mask_refiner.py`
   - 复杂掩码优化。
-  - 处理小噪点、内部孔洞、短线缺口、裂缝桥接等场景。
+  - 处理小噪点、内部孔洞、短线缺口、裂缝桥接等场景；核心短线缺口填充已向量化并结合紧致 ROI 裁剪优化单帧耗时。
 - `temporal_coordinator.py`
   - 视频时序协调。
   - 负责检测帧间隔、短暂丢检复用、位移确认和强制重检。
+- `temporal_mask_stabilizer.py`
+  - 视频批量掩码时序稳定器（`TemporalMaskStabilizer`，默认启用）。
+  - 负责瞬态误检抑制、短时丢检双向桥接、局部包络并集防抖、静止角标持续保持与批尾短保持，以及跨批分辨率切换防护。
 - `image_processor.py`
-  - 图像预处理与后处理工具，包括模糊、降噪、锐化、边缘平滑、融合和增强。
+  - 图像预处理与后处理工具，包括模糊、降噪、锐化、边缘平滑（已修复掩码核心内原图反渗问题）、融合和增强。
 - `image_inpainter.py`
   - OpenCV 风格修复器，支持 Telea、NS 和自定义质量档。
-- `dl_inpainter.py`
-  - 内置轻量 U-Net 深度修复器。
-  - 支持单帧、真实 batch、按 profile 分组 batch、tile 推理、tile-aware batch、OOM 重试、混合精度和显存预算。
 - `lama_runtime.py`
   - LaMa TorchScript 运行时。
   - 负责模型路径解析、输入 pad、FP16 fallback、单帧和批量输出转换。
 - `gpu_monitor.py`
   - GPU 显存探测、批大小估算、清理和警告。
 - `inpainting_backends/`
-  - 修复后端抽象与工厂。
+  - 修复后端抽象与工厂（已彻底移除旧随机权重 `legacy_unet` / `dl_inpainter.py`）。
   - `base.py` 定义统一接口。
-  - `factory.py` 根据请求创建后端。
+  - `factory.py` 根据请求创建 `lama` 或 `opencv` 后端。
   - `opencv_backend.py` 封装 OpenCV 修复。
-  - `legacy_unet_backend.py` 封装旧 U-Net 路径。
   - `lama_backend.py` 封装 LaMa ROI、batch、OOM fallback 和 trace。
 
 AI 主链路：
 
 ```text
-AIHandler.process_frame()
-  -> 解析或复用水印 mask
-  -> YOLOWatermarkDetector.detect_watermark()
+AIHandler.process_frame() / process_frames_batch()
+  -> 解析或复用水印 mask（预处理帧与原始修复底图解耦）
+  -> YOLOWatermarkDetector（单模型 / 双模型空间共识 + 锚定门控补全）
   -> MaskRefiner.refine()
-  -> TemporalCoordinator.update()
-  -> 根据 mask 和参数选择 OpenCV / U-Net / LaMa
-  -> 执行修复与后处理
+  -> TemporalCoordinator.update() / TemporalMaskStabilizer.stabilize()
+  -> 根据 mask 和参数选择 LaMa / OpenCV 修复后端
+  -> 执行修复与边缘后处理
   -> 汇总 processing_info / trace
 ```
 
@@ -241,18 +246,19 @@ AIHandler.process_frame()
 - `image_processor.py`
   - 图片输入处理入口。
 - `runtime_guard.py`
-  - 根据输入类型、请求模式和资源限制解析实际视频运行模式。
+  - 根据输入类型、请求模式和资源限制解析实际视频运行模式；在使用深度 GPU 后端或资源受限时，将 `multiprocess` / `pipeline` 自动降级为 `single_process`（`worker_count=1`）。
 - `output_strategy.py`
-  - 输出路径、图片写入参数、视频编码器、FFmpeg 重新编码参数、音频保留策略。
+  - 输出路径、图片写入参数、视频编码器、音频保留策略。
+  - 已打通 `compression_quality` 到 FFmpeg 重编码参数（`libx264` 动态 CRF、`yuv420p`、`+faststart` 与 AAC 192k）。
 - `modes/single_process.py`
   - 单进程视频处理。
-  - 负责帧读取、检测 batch、逐帧修复、心跳日志和进度。
+  - 负责帧读取、检测 batch、逐帧修复、FPS 非有限值防护、心跳日志和进度。
 - `modes/multiprocess.py`
   - 多进程分块处理。
-  - 负责切分 chunk、处理队列、合并临时视频、取消清理。
+  - 负责切分 chunk、处理队列、合并临时视频（含 concat 引号转义）、取消清理与 `manager.shutdown` 资源回收。
 - `modes/pipeline.py`
   - 流水线处理。
-  - 负责读帧、处理、写帧三段式管线和队列预算。
+  - 负责读帧、处理、写帧三段式管线、队列预算与后台轮询线程管理。
 - `workers/`
   - `frame_reader.py`：读帧、抽首帧、抽指定帧。
   - `frame_processor.py`：进程内初始化和复用 AIHandler，处理帧任务。
@@ -313,18 +319,17 @@ UI 层负责桌面交互，不直接做重型处理；重型任务统一交给�
   - `detailed_progress_widget.py`：详细阶段进度。
 - `widgets/`
   - `selectable_image_label.py`、`image_selector_widget.py`、`selection_handlers.py`、`coordinate_converter.py`：手动框选区域。
-  - `advanced/advanced_parameters_widget.py`：高级参数总面板。
+  - `advanced/advanced_parameters_widget.py`：高级参数总面板（支持独立滚动）。
   - `advanced/advanced_parameters_tabs.py`：高级参数页签容器。
   - `advanced/tabs/detection_tab.py`：检测参数。
-  - `advanced/tabs/inpainting_tab.py`：修复参数。
+  - `advanced/tabs/inpainting_tab.py`：修复参数（提供 `LaMa` 与 `OpenCV` 后端选项）。
   - `advanced/tabs/performance_tab.py`：性能与运行模式参数。
   - `advanced/tabs/output_tab.py`：输出与音频参数。
-  - `batch/batch_processing_widget.py`：批处理主控件。
-  - `batch/batch_file_manager.py`：批处理文件队列、稳定 `file_id`、状态和详情。
+  - `batch/batch_file_manager.py`：批处理文件队列（`FileQueueManager` / `ProcessingStatus`）、稳定 `file_id`、状态和详情。
   - `batch/batch_processor_thread.py`：批处理执行线程。
-  - `batch/batch_ui_components.py`：批处理 UI 辅助组件。
+  - `batch/batch_ui_components.py`：批处理 UI 组件组装（旧 `batch_processing_widget.py` 已移除）。
 - `utils/`
-  - `ai_params_builder.py`：从 UI 控件构建 AI 参数。
+  - `ai_params_builder.py`：从 UI 控件构建 AI 参数（并兼容旧偏好中 `legacy_unet` 自动迁移至 `lama`）。
   - `file_dialog_filters.py`：统一图片/视频文件过滤器。
 
 ### 4.7 `src/app/utils`
@@ -332,17 +337,15 @@ UI 层负责桌面交互，不直接做重型处理；重型任务统一交给�
 工具层为核心链路提供独立可复用能力。
 
 - `model_downloader.py`
-  - YOLO 模型下载、重试、校验、列表和删除命令行入口。
+  - YOLO 模型下载（基于 `urlopen` 流式原子写入、进度回调与分块 SHA256 校验）、重试、列表和删除命令行入口。
 - `inpainting_model_downloader.py`
-  - LaMa / legacy inpainting 模型路径解析，支持环境变量、配置和内置候选路径。
-- `inpainting_weight_inspector.py`
-  - U-Net 权重检查器，可扫描文件或目录并判断权重结构是否匹配当前轻量 U-Net。
+  - LaMa 修复模型路径解析，支持环境变量（`VWR_LAMA_MODEL_PATH`）、配置和内置候选路径（`models/big-lama.pt`、`models/lama/big-lama.pt`）。
 - `media_formats.py`
   - 图片和视频扩展名常量。
 - `logger_setup.py`
   - 日志初始化。
 - `metrics.py`
-  - 处理耗时、FPS、ETA、内存快照和报告导出。
+  - 处理耗时、FPS、ETA、失败帧统计、内存快照和报告导出。
 - `utils.py`
   - 通用路径和格式化辅助函数。
 
@@ -354,8 +357,8 @@ UI 层负责桌面交互，不直接做重型处理；重型任务统一交给�
 
 运行时参数来自四类来源：
 
-1. `config.ini`：基础默认配置，由 `ConfigManager` 管理。
-2. 用户偏好 JSON：窗口状态、最近文件、高级参数、批处理偏好，由 `UserPreferencesManager` 管理。
+1. `config.ini`：基础默认配置，由 `ConfigManager` 管理；优先读取项目根目录 `config.ini`，否则回退统一用户目录 `~/.video_watermark_remover/config.ini`。
+2. 用户偏好 JSON：窗口状态、最近文件、高级参数、批处理偏好，由 `UserPreferencesManager` 管理，存放于 `~/.video_watermark_remover/user_preferences.json`。
 3. UI 控件：高级参数面板、批处理面板、控制面板。
 4. 任务上下文：输入文件类型、CPU 数量、是否批处理、资源限制。
 
@@ -373,11 +376,11 @@ UI 控件 / 用户偏好 / legacy 字段
 
 这套模型把以下参数集中管理：
 
-- 检测阈值、YOLO 模型、mask padding、形态学参数。
-- 修复后端、质量、半径、LaMa / legacy U-Net 资源路径。
-- 处理模式、worker 数、GPU 显存预算、缓存预算。
-- 输出格式、压缩质量、后缀、时间戳、音频保留。
-- 复杂 mask 和视频时序协调参数。
+- 检测阈值（默认 `0.25`）、YOLO 模型、双模型集成参数、mask padding 与形态学参数。
+- 修复后端（`lama` / `opencv`）、质量、半径、LaMa 权重路径。
+- 处理模式、worker 数、batch size（默认 `16`）、GPU 显存预算（默认 `4096MB`）、缓存预算（默认 `1024MB`）。
+- 输出格式、压缩质量（默认 `95`）、后缀、时间戳、音频保留。
+- 复杂 mask、视频时序协调与掩码时序稳定参数。
 
 ### 5.3 输出参数链路
 
@@ -440,8 +443,8 @@ AdvancedParamsSnapshot.resolve_output_config()
 批处理链路由 UI 队列、稳定文件身份、批处理线程和清单导出组成。
 
 ```text
-BatchProcessingWidget
-  -> BatchFileManager 维护队列和 file_id
+BatchUIComponents（由 MainWindow 组装）
+  -> BatchFileManager 维护队列和稳定 file_id
   -> SignalHandler._start_batch_processing()
   -> BatchProcessorThread
   -> 每个文件构建独立 runtime payload
@@ -482,9 +485,9 @@ BatchProcessingWidget
 
 ### 8.3 深度修复模型管理
 
-LaMa 和 legacy U-Net 路径由 `inpainting_model_downloader.py`、配置项和环境变量共同解析。
+LaMa TorchScript 权重路径由 `inpainting_model_downloader.py`、配置项（`[Models].lama_model_path`）和环境变量（`VWR_LAMA_MODEL_PATH`）共同解析，默认候选路径为 `models/big-lama.pt` 与 `models/lama/big-lama.pt`。
 
-脚本层 `manage.ps1` / `manage.sh` 会在启动前提供 LaMa TorchScript 权重提示，避免用户启动后才发现深度修复不可用。
+脚本层 `manage.ps1` / `manage.sh` 会在启动前提供 LaMa TorchScript 权重提示，并支持在“模型安装”菜单中直接下载，避免用户启动后才发现深度修复不可用。
 
 ---
 
@@ -505,7 +508,7 @@ LaMa 和 legacy U-Net 路径由 `inpainting_model_downloader.py`、配置项和�
 
 注意：
 
-- [README.md](../README.md) 中“脚本入口与常用操作”章节说明了旧尾参命令形式移除，并列出 PowerShell / Bash 两种入口。
+- [README.md](../README.md) 中“常用管理操作”章节列出了 PowerShell / Bash 两种纯交互式菜单入口及对应功能。
 - 项目文档和 README 中推荐的脚本命令应优先保持与这个交互式入口一致。
 
 ---
@@ -519,11 +522,13 @@ LaMa 和 legacy U-Net 路径由 `inpainting_model_downloader.py`、配置项和�
   - 覆盖配置、参数模型、AI 小模块、视频模块拆分、UI 组件轻量行为等。
 - `tests/integration/`
   - 集成测试。
-  - 覆盖 AI、视频处理、UI、运行时和历史 phase3 场景。
-- `tests/e2e/ps1/`
-  - PowerShell 端到端脚本。
+  - 覆盖 AI、视频处理、UI、运行时冒烟（`runtime/lama_smoke.py`、`runtime/task6_runtime_smoke.py`）和历史 phase3 场景。
+- `tests/e2e/`
+  - 包含 PowerShell 端到端脚本（`ps1/`）和 Python GPU 端到端测试（`test_phase5_gpu_e2e.py`）。
 - `tests/future/`
   - 暂挂或未来阶段测试，不属于默认质量门禁。
+- `tests/test_data/`
+  - 测试配置与模型元数据 fixture。
 
 推荐快速验证：
 
